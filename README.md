@@ -23,3 +23,7 @@ How the pieces fit, and what to check when something breaks: [HOW-IT-WORKS.md](H
 | `install.mjs`, `labels.sh`, `labels.tsv` | Install or update a project; create its labels |
 
 Tests: `node --test`.
+
+## License
+
+[MIT](LICENSE), copyright Bohdan Moroz.

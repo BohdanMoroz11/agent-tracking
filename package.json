@@ -2,7 +2,8 @@
   "name": "agent-tracking",
   "private": true,
   "type": "module",
-  "description": "GitHub issues as the tracker, a one-way Jira mirror, and a daily Telegram digest, for repos worked on by AI agents.",
+  "description": "A pipeline for running production work with AI agents: GitHub issues as shared memory, agents that finish and verify their own work, a daily brief, and a one-way Jira mirror.",
+  "license": "MIT",
   "scripts": {
     "test": "node --test"
   },
