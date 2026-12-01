@@ -18,8 +18,7 @@ const NEXT_SHOWN = 5;
 const STATES = ['now', 'next', 'blocked'];
 const TYPES = ['bug', 'feature', 'refactor', 'ops', 'investigation'];
 // How much the user has to put in before work starts. An issue with no gate is
-// not a problem: issues opened before the gate existed get one when a session
-// touches them.
+// not a problem: it has not been scoped yet, or it is an investigation.
 const GATES = ['gate:auto', 'gate:input', 'gate:design'];
 
 // ---------------------------------------------------------------- pure logic
