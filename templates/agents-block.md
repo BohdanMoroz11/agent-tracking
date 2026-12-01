@@ -8,7 +8,7 @@ Work is tracked as GitHub issues in this repo. Keep them right without being ask
 
 - **one type:** `bug`, `feature`, `refactor`, `ops` (config, accounts, customer requests, infrastructure) or `investigation` (find out why; it ends in a finding or a new issue);
 - **one priority,** set when it is opened: `p1`, `p2` or `p3`, as defined for this repo in **Work tracking in this repo** below. It says how much the issue matters, not when it gets done;
-- **one gate,** once the work is scoped: `gate:auto`, `gate:input` or `gate:design`. It says how much the user has to put in before work can start (see **Gate** below). An issue nobody has scoped yet has none, and an `investigation` never has one;
+- **one gate,** once the work is scoped: `gate:auto`, `gate:input` or `gate:design`. It says how much the user has to put in before work can start (see **Gate** below). An issue nobody has scoped yet has none. Like the priority, it moves when the picture changes;
 - **at most one state:**
   - `now`: in progress, for as long as the user is on it, which can be days or many sessions; including chasing someone outside (add the Waiting line);
   - `blocked`: parked until someone outside acts or time passes (a fix that needs a week of data to confirm), and nobody is chasing it;
@@ -24,9 +24,11 @@ A `p1` always has a state.
 
 You set the gate; the user does not sort issues into gates. Set it once you have the full picture: you have read the code the work touches and know how it would be done. That is when you open the issue only if you already know that much. Otherwise leave it without a gate, and the session that scopes it sets one before any code is written. Do not guess a gate to fill the slot: no gate means not scoped yet, which is true. When two fit, take the stricter. End the body with `**Gate:** <one line on why>`.
 
-An `investigation` gets no gate. It changes nothing, and nobody knows what the work is until it ends. Its finding sets the gate: on the new issue it opens, or on itself when it is retyped into the fix.
+An `investigation` has a gate for the investigation itself. It is usually `gate:auto`, since finding out why changes nothing and rarely needs the user; it is `gate:input` when it needs facts or access only the user has. What it finds is new work with a gate of its own: set it on the issue the investigation opens, or on the investigation itself when it is retyped into the fix.
 
-The gate changes nothing yet about how work starts: the user still starts every issue, and none runs on its own. It is recorded so it can be compared with what the issue turned out to need. So it says what the issue needed, not what it still needs: answering the open decisions does not turn `gate:input` into `gate:auto`, and the gate stays on the issue when it closes. Once set, a gate that turns out wrong (a `gate:auto` issue needed a decision from the user, a `gate:input` issue needed a design) means the scoping missed something: correct the label and comment `gate: auto → input: <why>`.
+The gate moves when what you know about the work changes, the same way a `p3` can turn out to be a `p1`: a fix that looked obvious touches a critical area, an investigation becomes a design question. That is normal, not a mistake. Change the label and comment `gate: auto → design: <why>`, so the issue shows how it got there. It does not move because the user gave what it asked for: answering the open decisions does not turn `gate:input` into `gate:auto`, because the gate says what the work needed, not what it still needs. It stays on the issue when it closes.
+
+The gate changes nothing yet about how work starts: the user still starts every issue, and none runs on its own. It is recorded so it can be compared with what the issues turned out to need.
 
 **Waiting.** An issue that waits on someone or on time, whether `now` or `blocked`, starts its body with `**Waiting on:** <who or what> · **Recheck:** YYYY-MM-DD`. The morning brief checks it when the date comes.
 

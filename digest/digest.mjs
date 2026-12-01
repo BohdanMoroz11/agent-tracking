@@ -18,7 +18,7 @@ const NEXT_SHOWN = 5;
 const STATES = ['now', 'next', 'blocked'];
 const TYPES = ['bug', 'feature', 'refactor', 'ops', 'investigation'];
 // How much the user has to put in before work starts. An issue with no gate is
-// not a problem: it has not been scoped yet, or it is an investigation.
+// not a problem: it has not been scoped yet.
 const GATES = ['gate:auto', 'gate:input', 'gate:design'];
 
 // ---------------------------------------------------------------- pure logic
