@@ -8,12 +8,23 @@ Work is tracked as GitHub issues in this repo. Keep them right without being ask
 
 - **one type:** `bug`, `feature`, `refactor`, `ops` (config, accounts, customer requests, infrastructure) or `investigation` (find out why; it ends in a finding or a new issue);
 - **one priority,** set when it is opened: `p1`, `p2` or `p3`, as defined for this repo in **Work tracking in this repo** below. It says how much the issue matters, not when it gets done;
+- **one gate,** set when it is opened: `gate:auto`, `gate:input` or `gate:design`. It says how much the user has to put in before work can start (see **Gate** below);
 - **at most one state:**
   - `now`: in progress, for as long as the user is on it, which can be days or many sessions; including chasing someone outside (add the Waiting line);
   - `blocked`: parked until someone outside acts or time passes (a fix that needs a week of data to confirm), and nobody is chasing it;
   - no state: not started. A `p3` with no state is the backlog: written down so it is not only remembered.
 
 A `p1` always has a state.
+
+**Gate.** The gate says how much of the user's attention an issue needs before work starts. It does not follow from priority: a `p1` bug with a clear repro and one obvious fix is `gate:auto`, and a `p3` feature that could be built three ways is `gate:design`.
+
+- `gate:auto`: nothing. All three hold: done can be checked without the user (a repro, a failing test, a number to measure); there is one obvious way to do it, with no design or product choice in it; and the change is easy to undo and stays out of migrations, auth, billing, infrastructure config and the critical areas listed in **Work tracking in this repo**.
+- `gate:input`: the work is clear except for a few decisions or facts only the user has. The body lists them under `**Open decisions:**`, each one answerable in a line.
+- `gate:design`: there is more than one reasonable way to do it, it touches a critical area, or it is big enough to span several PRs. It needs a design doc the user agrees to before any code.
+
+You set the gate, when you open an issue or first touch one that has none; the user does not sort issues into gates. When two fit, take the stricter. End the body with `**Gate:** <one line on why>`.
+
+The gate changes nothing yet about how work starts: the user still starts every issue, and none runs on its own. It is recorded so it can be compared with what the issue turned out to need. So it says what the issue needed, not what it still needs: answering the open decisions does not turn `gate:input` into `gate:auto`, and the gate stays on the issue when it closes. When it turns out wrong (a `gate:auto` issue needed a decision from the user, a `gate:input` issue needed a design), correct the label and comment `gate: auto → input: <why>`.
 
 **Waiting.** An issue that waits on someone or on time, whether `now` or `blocked`, starts its body with `**Waiting on:** <who or what> · **Recheck:** YYYY-MM-DD`. The morning brief checks it when the date comes.
 

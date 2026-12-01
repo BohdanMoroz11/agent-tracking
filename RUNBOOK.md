@@ -48,7 +48,7 @@ node ~/projects/agent-tracking/install.mjs $DIR
 
 `install` writes three workflows (`tracking-jira-sync.yml`, `tracking-on-close.yml`, which clears an issue's state when it closes, and `tracking-issue-link.yml`, a non-blocking warning on a PR that references no issue), removes the ones the kit no longer ships, and puts the shared rules into `AGENTS.md`. Give the repo a PR template with a `Fixes #` line if it has none. Then, by hand or with an agent:
 
-- **Fill in "Work tracking in this repo"** in `AGENTS.md`: the Jira key, and what `p1` and `p2` mean for *this* product. `p1` is "someone is harmed right now" in its terms: money, data, a customer, a lost lead.
+- **Fill in "Work tracking in this repo"** in `AGENTS.md`: the Jira key, what `p1` and `p2` mean for *this* product, and its critical areas. `p1` is "someone is harmed right now" in its terms: money, data, a customer, a lost lead. A critical area is a part where a wrong change is expensive or hard to undo; an issue that touches one is never `gate:auto`.
 - **Other agent entry points:** if the repo has `.cursor/rules/`, add a one-line rule that points to AGENTS.md → Work tracking. A `CLAUDE.md` or `.github/copilot-instructions.md` that symlinks to `AGENTS.md` needs nothing.
 - **Remove the old tracking rules** from `AGENTS.md`, if it has any: a STATUS file to read first, check-in rituals, backlog docs to update.
 

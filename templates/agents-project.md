@@ -8,4 +8,6 @@ Jira project: `TODO-KEY`.
 - `p2`: TODO — noticeably worse, or data is lost now and then, and there is a workaround. The normal queue.
 - `p3`: minor or cosmetic, cleanup, or not needed until a trigger. Done when nearby work touches it.
 
+**Critical areas** (an issue that touches one is never `gate:auto`): TODO — the parts of this product where a wrong change is expensive or hard to undo: payments, customer data, the production database.
+
 **Extra labels:** none.

@@ -10,3 +10,6 @@ p1	b60205	Priority: see AGENTS.md → Work tracking in this repo
 p2	fbca04	Priority: see AGENTS.md → Work tracking in this repo
 p3	c2e0c6	Priority: see AGENTS.md → Work tracking in this repo
 verify	fbca04	A shipped fix waiting for proof; body has Verify and On
+gate:auto	bfdadc	Gate: needs nothing from the user before work starts
+gate:input	fef2c0	Gate: needs a few decisions from the user first; body has Open decisions
+gate:design	f9d0c4	Gate: needs a design doc the user agrees to before any code
