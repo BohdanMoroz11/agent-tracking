@@ -1,6 +1,6 @@
 # Runbook: adding a project
 
-Adds a repo to the pipeline: GitHub issues as the tracker, rules the agents follow, a one-way Jira mirror, and the morning brief on Telegram. About an hour, most of it reviewing the migration.
+Adds a repo to the pipeline: GitHub issues as the tracker, rules the agents follow, a one-way Jira mirror, the unattended runs, and the morning brief on Telegram. About an hour, most of it reviewing the migration.
 
 Each step is safe on its own. The workflows do nothing until their repo variable is set, so a project can be installed today and connected to Jira next week.
 
@@ -20,10 +20,10 @@ You only do this the first time.
 
       A private chat id is a positive number; a group id is negative. **The number before the `:` in the bot token is the bot's own id, not a chat id**: using it fails with "the bot can't send messages to the bot". If nothing prints, send the bot `/start` first.
 3. **This kit** cloned locally: `git clone git@github.com:BohdanMoroz11/agent-tracking.git ~/projects/agent-tracking`, with `gh` logged in and Node 22+.
-4. **The brief timer** on the devbox, which sends the morning brief at 08:00 Kyiv ([how it works](HOW-IT-WORKS.md#the-morning-brief)):
+4. **The timers** on the devbox, both on workdays: the unattended runs at 02:00 Kyiv ([how they work](HOW-IT-WORKS.md#the-unattended-runs)) and the morning brief at 08:00 ([how it works](HOW-IT-WORKS.md#the-morning-brief)):
    1. `claude` installed and logged in, with the same settings you work with (it runs in auto mode and reads production the way your sessions do), and `gh` logged in.
    2. `~/.config/agent-tracking/telegram.env`, mode 600, with `TELEGRAM_BOT_TOKEN=…` and `TELEGRAM_CHAT_ID=…`. The brief and the failure alert are sent with it.
-   3. `~/projects/agent-tracking/scheduler/install.sh`. It installs a systemd user timer, and creates `~/.config/agent-tracking/repos`, the list of repos the brief covers. Then test it **through systemd**, as the script prints. A run from your own shell can pass while the timer fails, as [HOW-IT-WORKS](HOW-IT-WORKS.md#the-morning-brief) explains.
+   3. `~/projects/agent-tracking/scheduler/install.sh`. It installs the two systemd user timers, and creates `~/.config/agent-tracking/repos`, the list of repos they cover, and `~/.config/agent-tracking/dispatch-limit`, the number of unattended runs a day (3; put 0 there to turn them off). Then test it **through systemd**, as the script prints. A run from your own shell can pass while the timer fails, as [HOW-IT-WORKS](HOW-IT-WORKS.md#the-morning-brief) explains.
 
 ## Per project
 
@@ -48,7 +48,7 @@ node ~/projects/agent-tracking/install.mjs $DIR
 
 `install` writes three workflows (`tracking-jira-sync.yml`, `tracking-on-close.yml`, which clears an issue's state when it closes, and `tracking-issue-link.yml`, a non-blocking warning on a PR that references no issue), removes the ones the kit no longer ships, and puts the shared rules into `AGENTS.md`. Give the repo a PR template with a `Fixes #` line if it has none. Then, by hand or with an agent:
 
-- **Fill in "Work tracking in this repo"** in `AGENTS.md`: the Jira key, what `p1` and `p2` mean for *this* product, and its critical areas. `p1` is "someone is harmed right now" in its terms: money, data, a customer, a lost lead. A critical area is a part where a wrong change is expensive or hard to undo; an issue that touches one is never `gate:auto`.
+- **Fill in "Work tracking in this repo"** in `AGENTS.md`: the Jira key, and what `p1` and `p2` mean for *this* product. `p1` is "someone is harmed right now" in its terms: money, data, a customer, a lost lead.
 - **Other agent entry points:** if the repo has `.cursor/rules/`, add a one-line rule that points to AGENTS.md → Work tracking. A `CLAUDE.md` or `.github/copilot-instructions.md` that symlinks to `AGENTS.md` needs nothing.
 - **Remove the old tracking rules** from `AGENTS.md`, if it has any: a STATUS file to read first, check-in rituals, backlog docs to update.
 
@@ -100,16 +100,16 @@ gh workflow run tracking-jira-sync.yml --repo $REPO -f mode=backfill -f dry_run=
 
 From now on, every issue change syncs on its own. New Jira issues are assigned to the token's owner; set the `JIRA_ASSIGNEE_ACCOUNT_ID` variable to assign them to someone else.
 
-### 5. Morning brief
+### 5. Morning brief and unattended runs
 
-Have a checkout of the repo on the devbox (the brief's session runs in it), then add it to the list:
+Have a checkout of the repo on the devbox (the brief's session runs in it, and the unattended runs cut their worktrees from it), then add it to the list:
 
 ```bash
 echo "$REPO" >> ~/.config/agent-tracking/repos      # or: owner/name ~/path/to/checkout Title
 node ~/projects/agent-tracking/brief/brief.mjs --repo $REPO --force     # one brief now, printed, not sent
 ```
 
-The printed run already does the due checks, so it may comment on issues. From now on the repo is in the 08:00 brief whenever something happened or came due.
+The printed run already does the due checks, so it may comment on issues. From now on the repo is in the 08:00 brief whenever something happened or came due, and its `gate:auto` issues are in the queue of the unattended runs (`node ~/projects/agent-tracking/dispatch/dispatch.mjs` prints it).
 
 ### Done when
 
@@ -118,9 +118,24 @@ The printed run already does the due checks, so it may comment on issues. From n
 - The repo is in `~/.config/agent-tracking/repos`, and a printed brief for it reads right.
 - The repo's docs no longer hold any status.
 
+## Turning on gates in a project that is already installed
+
+A project installed before the gates existed has no gate labels, and its issues have none.
+
+1. **Re-install and add the labels,** on a branch:
+
+   ```bash
+   node ~/projects/agent-tracking/install.mjs $DIR
+   ~/projects/agent-tracking/labels.sh $REPO
+   ```
+
+   In the same PR, change the `p3` line in the project's own "Work tracking in this repo" section if it still says a `p3` is done "when nearby work touches it": with unattended runs a `p3` is simply last in the queue. An issue that really waits for a trigger is `blocked`, with the Waiting line.
+2. **Gate the open issues.** Give an agent the prompt in [`templates/gate-prompt.md`](templates/gate-prompt.md), in the repo's checkout. Ask for a dry run first if you want to read the gates before they are set. After this, agents keep the gates up as part of the tracking rules.
+3. **Re-run `scheduler/install.sh`** on the devbox, once, for the dispatch timer. The first unattended runs start on the next workday night. `node ~/projects/agent-tracking/dispatch/dispatch.mjs` prints what they would start.
+
 ## Changing the kit
 
-- **The brief** (`brief/`, `scheduler/`) runs from this checkout on the devbox: a change lands with `git pull`; re-run `scheduler/install.sh` when a unit changes.
+- **The brief and the unattended runs** (`brief/`, `dispatch/`, `scheduler/`) run from this checkout on the devbox: a change lands with `git pull`; re-run `scheduler/install.sh` when a unit changes.
 - **Scripts** (`jira-sync/`): every project runs them from the `v1` tag, so a change reaches all projects once the tag moves:
 
   ```bash
@@ -136,5 +151,6 @@ The printed run already does the due checks, so it may comment on issues. From n
 - **`no transition to "Blocked"`:** the Jira workflow lacks the status, or has no transition to it. See step 1.
 - **`Jira refused the priority field`:** Priority is not on that issue type's layout. The sync carries on without it.
 - **A duplicate Jira issue:** each GitHub issue gets a `Mirrored to Jira as KEY` comment, and the sync follows it. Deleting that comment makes the next event create a second issue.
-- **No brief one day:** see [HOW-IT-WORKS.md → When the brief doesn't arrive](HOW-IT-WORKS.md#when-the-brief-doesnt-arrive).
+- **No brief one day:** see [HOW-IT-WORKS.md → When the brief doesn't arrive](HOW-IT-WORKS.md#when-the-brief-doesnt-arrive). There is none at the weekend.
+- **An unattended run failed:** the Telegram alert has the log lines, and the issue has a comment with the command that resumes the session. The issue is `gate:manual` now. To let it run again, set it back to `gate:auto` and remove its worktree and branch in the repo's checkout: `git worktree remove --force ~/.local/share/agent-tracking/worktrees/<repo>/<issue> && git branch -D auto/<issue>`.
 - **An org blocks the action:** the org's Actions settings must allow actions from `BohdanMoroz11/agent-tracking`, or all actions.

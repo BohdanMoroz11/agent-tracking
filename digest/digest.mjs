@@ -17,9 +17,9 @@ export const QUIET_DAYS = 7;
 const NEXT_SHOWN = 5;
 const STATES = ['now', 'next', 'blocked'];
 const TYPES = ['bug', 'feature', 'refactor', 'ops', 'investigation'];
-// How much the user has to put in before work starts. An issue with no gate is
-// not a problem: it has not been scoped yet.
-const GATES = ['gate:auto', 'gate:input', 'gate:design'];
+// How an issue starts: on its own (an unattended run, dispatch/) or by the user.
+// An issue with no gate is not a problem: it has not been scoped yet.
+export const GATES = ['gate:auto', 'gate:manual'];
 
 // ---------------------------------------------------------------- pure logic
 
@@ -70,7 +70,8 @@ export function summarize({ open, closed, verify = [], now, tz }) {
     const gates = GATES.filter(g => has(i, g)).length;
     if (gates > 1) p.push(`${gates} gate labels`);
     if (has(i, 'blocked') && !i.recheck) p.push('blocked with no Recheck date');
-    if (has(i, 'verify')) p.push('`verify` on an open issue: it belongs on the closed fix');
+    // An unattended run sets `verify` before its PR merges: nobody is there afterwards.
+    if (has(i, 'verify') && !has(i, 'now')) p.push('`verify` on an open issue: it belongs on the closed fix');
     if (p.length) labelProblems.push({ ...i, problem: p.join(', ') });
   }
   const backlog = items.filter(i => i.prio === 'p3' && !i.states.length);

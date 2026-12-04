@@ -14,7 +14,8 @@
 // per line, checkout defaulting to ~/projects/<name>. State (when each repo was
 // last briefed, and past briefs) lives in ~/.local/state/agent-tracking/brief/.
 // A repo takes part when something happened since its last brief, when a recheck
-// or verify date came due since then, or on Monday when anything is overdue.
+// or verify date came due since then, or on Monday when anything is overdue. The
+// timer runs on workdays, so Monday's brief covers the weekend.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -29,6 +30,8 @@ const DAY = 24 * 60 * 60 * 1000;
 const TZ = process.env.DIGEST_TZ || 'Europe/Kyiv';
 const CONFIG = process.env.AGENT_TRACKING_REPOS || join(HOME, '.config/agent-tracking/repos');
 const STATE = process.env.AGENT_TRACKING_STATE || join(HOME, '.local/state/agent-tracking/brief');
+// Where the unattended runs (dispatch/) record how each one ended, for the brief to report.
+const RUNS = process.env.AGENT_TRACKING_RUNS || join(HOME, '.local/state/agent-tracking/dispatch');
 const PREVIOUS_BRIEFS = 3;
 const MAX_STORIES = 25;
 // The session runs like the user's own: their settings, in auto mode, so it can
@@ -49,11 +52,30 @@ export function parseRepos(text) {
   });
 }
 
+export const runsFile = name => join(RUNS, name, 'runs.jsonl');
+export function readRuns(name) {
+  const file = runsFile(name);
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+}
+
+// One line per unattended run, for the material.
+export function runLine(r) {
+  const how = {
+    pr: `opened ${r.detail}, waiting for the user's merge`,
+    stopped: `stopped, the issue needs the user: ${r.detail}`,
+    closed: `closed the issue: ${r.detail}`,
+    failed: `FAILED: ${r.detail}`,
+  }[r.outcome] ?? `ended without saying how; its last words: ${r.detail}`;
+  const resume = r.outcome === 'pr' || r.outcome === 'closed' ? '' : ` Resume: \`cd ${r.worktree.replace(HOME, '~')} && claude --resume ${r.sessionId}\``;
+  return `- #${r.issue} ${r.title}: ${how}.${resume}`;
+}
+
 const clip = (s, n) => (s && s.length > n ? `${s.slice(0, n)}…` : s ?? '');
 const ago = (now, iso) => Math.floor((now - Date.parse(iso)) / DAY);
 
 // Which repos speak today, and why. `since` is the last brief's time.
-export function shouldBrief({ since, now, tz, activity, open, verify }) {
+export function shouldBrief({ since, now, tz, activity, open, verify, runs = [] }) {
   const today = localDate(now, tz);
   const sinceDay = localDate(since, tz);
   const dates = [
@@ -62,6 +84,7 @@ export function shouldBrief({ since, now, tz, activity, open, verify }) {
   ].filter(Boolean);
   const reasons = [];
   if (activity) reasons.push('activity');
+  if (runs.length) reasons.push('unattended runs');
   if (dates.some(d => d > sinceDay && d <= today)) reasons.push('came due');
   const monday = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(now) === 'Mon';
   if (monday && dates.some(d => d <= today)) reasons.push('Monday, overdue items');
@@ -70,7 +93,7 @@ export function shouldBrief({ since, now, tz, activity, open, verify }) {
 
 // The material handed to the agent: full stories for the issues that matter
 // today, one line for the rest, and what moved in PRs and commits.
-export function material({ now, since, open, closedSince, verify, comments, pulls, commits, facts }) {
+export function material({ now, since, open, closedSince, verify, comments, pulls, commits, facts, runs = [] }) {
   const out = [];
   const head = i => `#${i.number} ${i.title} [${labelsOf(i).join(', ') || 'no labels'}]`;
   const story = i => {
@@ -92,6 +115,8 @@ export function material({ now, since, open, closedSince, verify, comments, pull
   fact('p1 with no state', facts.p1NoState, i => `- #${i.number}`);
   fact('Label problems', facts.labelProblems, i => `- #${i.number} ${i.problem}`);
   out.push(`Open: ${open.length}. Closed since the last brief: ${closedSince.length}.`, '');
+
+  if (runs.length) out.push('## Unattended runs since the last brief (`gate:auto` issues started with nobody watching)', ...runs.map(runLine), '');
 
   out.push('## Issue stories (issues that moved since the last brief, are due, or are in progress)');
   for (const i of [...open, ...closedSince, ...verify]) if (storied.has(i.number)) { out.push(story(i), ''); storied.delete(i.number); }
@@ -154,7 +179,7 @@ const plain = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace
 
 // ---------------------------------------------------------------- I/O
 
-function githubToken() {
+export function githubToken() {
   if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
   const file = join(HOME, '.gh-token.txt');
   if (existsSync(file)) return readFileSync(file, 'utf8').trim();
@@ -184,7 +209,7 @@ async function gh(token, path, tries = 5) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function all(token, path) {
+export async function all(token, path) {
   const out = [];
   for (let page = 1; ; page++) {
     const batch = await gh(token, `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
@@ -300,11 +325,13 @@ async function main() {
   const sections = [];
   const saves = []; // only once the brief is delivered, so an undelivered brief is never taken as told
   for (const { cfg, state, since, g, error } of gathered) {
-    const reasons = g ? shouldBrief({ since, now, tz: TZ, activity: g.activity, open: g.open, verify: g.verify }) : ['material unavailable'];
+    // Runs that ended since the last brief; one still going is in the next brief.
+    const runs = readRuns(cfg.name).filter(r => Date.parse(r.ended) >= since.getTime());
+    const reasons = g ? shouldBrief({ since, now, tz: TZ, activity: g.activity, open: g.open, verify: g.verify, runs }) : ['material unavailable'];
     if (!reasons.length && !force) { console.error(`${cfg.name}: quiet, skipped`); continue; }
     const body = g
-      ? material({ now, since, ...g })
-      : `The script could not read GitHub for this repo (${error}), so there is no material. Read it yourself with \`gh\`: the open issues, the issues and PRs updated since the last brief, and the closed issues labelled \`verify\`, with the comments of those that matter. Mention in one line that the brief was put together without the usual material.`;
+      ? material({ now, since, ...g, runs })
+      : `${runs.length ? `Unattended runs since the last brief:\n${runs.map(runLine).join('\n')}\n\n` : ''}The script could not read GitHub for this repo (${error}), so there is no material. Read it yourself with \`gh\`: the open issues, the issues and PRs updated since the last brief, and the closed issues labelled \`verify\`, with the comments of those that matter. Mention in one line that the brief was put together without the usual material.`;
     const prompt = template
       .replaceAll('{{REPO}}', cfg.repo).replace('{{TODAY}}', localDate(now, TZ))
       .replace('{{SINCE}}', state.since ? since.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never (this is the first)')

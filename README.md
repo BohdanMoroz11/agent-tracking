@@ -2,10 +2,11 @@
 
 Work tracking for repos where AI agents do most of the work and one person maintains them.
 
-- **GitHub issues are the only tracker.** Every kind of work, not just bugs, with a small label set: a type, a priority (`p1`–`p3`), a gate (how much the maintainer has to put in before work starts), and at most one state (`now`, `blocked`). An issue that waits on someone starts with `**Waiting on:** … · **Recheck:** YYYY-MM-DD`.
+- **GitHub issues are the only tracker.** Every kind of work, not just bugs, with a small label set: a type, a priority (`p1`–`p3`), a gate (`gate:auto` or `gate:manual`: whether the issue starts on its own or the maintainer starts it), and at most one state (`now`, `blocked`). An issue that waits on someone starts with `**Waiting on:** … · **Recheck:** YYYY-MM-DD`.
 - **Agents keep it up,** following rules installed into each repo's `AGENTS.md`, which works with any agent. They open an issue for what they can't finish or find along the way, and get the issues they start closed: they take the next step themselves, or say what it needs and from whom. Closing clears an issue's state on its own.
+- **Unattended runs** on workday nights, from a timer on the devbox. Each `gate:auto` issue, up to a daily limit, gets a worktree and a Claude session that takes it to a pull request. Nothing is merged or deployed without the maintainer.
 - **Jira mirrors GitHub one way,** so the team can see the work. One Jira project per repo.
-- **A morning brief** on Telegram, 08:00 Kyiv, from a timer on the devbox. A Claude session per active repo runs the checks that came due (verifies, rechecks) against production, then writes a few lines on what matters today: what waits on you, the check results, what has looked off for a while. Each section ends with the session id, so `claude --resume` picks up its context. Quiet repos are skipped.
+- **A morning brief** on Telegram, 08:00 Kyiv on workdays, from the same devbox. A Claude session per active repo runs the checks that came due (verifies, rechecks) against production, then writes a few lines on what matters today: what waits on you, what ran overnight, the check results, what has looked off for a while. Each section ends with the session id, so `claude --resume` picks up its context. Quiet repos are skipped.
 - **Docs hold no status.** Nothing depends on anyone remembering to update a file.
 
 How the pieces fit, and what to check when something breaks: [HOW-IT-WORKS.md](HOW-IT-WORKS.md). Adding a project: [RUNBOOK.md](RUNBOOK.md).
@@ -14,33 +15,44 @@ How the pieces fit, and what to check when something breaks: [HOW-IT-WORKS.md](H
 
 One maintainer runs several projects end to end, and agents write nearly all of the code. The maintainer's work is filtering, at two gates:
 
-- **The in gate is the issue:** what the work is, and what the agent is going to do about it. This is the gate that matters. Current models implement a correctly stated task well. The expensive failure is a task that was stated or planned wrong and then built exactly as planned.
-- **The out gate is the PR.** It comes second. The tests are what keeps a broken change out of production, and the maintainer reads closely only the work that calls for it. Nobody can review every PR at this volume, and for most of them it would be wasted time.
+- **The in gate is the issue:** what the work is and what the agent is going to do about it, settled before the agent starts. This is the gate that matters, and the one that takes the time. Current models implement a correctly stated task well, so the expensive failure is a task that was stated or planned wrong and then built exactly as planned.
+- **The out gate is the pull request:** review, merge, deploy. It matters less with every model generation, because the quality of the implementation is rarely what goes wrong now. The tests keep a broken change out of production, and the maintainer reads closely only the work that calls for it. Every change still passes through it.
 
-Missing context is rarely what goes wrong at the in gate: when an agent lacks it, it interviews the maintainer until they agree. What goes wrong is the plan: a wrong or roundabout path, more built than was asked for, a requirement half covered or left out, a concern not answered.
+A day starts with the morning brief. The maintainer picks issues from it and brings new work (user requests, things the team asks for, ideas), and what is not picked comes back on a later day. Stale issues are cleaned out every couple of weeks.
 
-A day starts with the morning brief. The maintainer picks issues from it and has agents open new ones (user requests, things the team asks for, ideas), and what is not picked comes back on a later day. Each task gets its own worktree, and several Claude Code and Codex sessions run in parallel across the projects. Some tasks are one prompt. Small issues go out as a batch to subagents. Bigger work runs for days over several PRs, with a design doc and close review. Stale issues are cleaned out every couple of weeks.
+Most work goes through the in gate in a conversation. The maintainer opens a worktree, starts a session, and goes through one or a few issues in it, or describes new work, and the agent interviews them until the task is right. Several Claude Code and Codex sessions run in parallel across the projects. Some tasks are one prompt, small issues go out as a batch to subagents, and bigger work runs for days over several pull requests, with a design doc and close review. In the issue history this shows as issues whose work starts minutes after they are opened: the gate was passed in the chat.
 
-The issues and the brief keep the agents and the maintainer from losing the thread across days and sessions. They do not make the maintainer's attention go further, and every issue passes the in gate, so that attention is the limit on how much gets done. The gate label is the first step on that: it records how much of it an issue needs before work starts.
+The rest are issues that sit: found by an agent along the way, filed by an audit, noted for later. Every one of them waits for the same thing, the maintainer's attention to start it, and that attention is the limit on how much gets done. A one-hour fix can wait a month behind work that needs thinking. Many of those issues need no thinking at all, and the gate label is how they stop waiting:
 
-| Gate | Before work starts, the issue needs | When |
+| Gate | How it starts | When |
 | --- | --- | --- |
-| `gate:auto` | nothing | done can be checked without the maintainer, there is one obvious way to do it, and the change is easy to undo and away from critical areas |
-| `gate:input` | a few answers | the work is clear except for decisions or facts only the maintainer has |
-| `gate:design` | a design doc the maintainer agrees to | more than one reasonable way to do it, a critical area, or work that spans several PRs |
+| `gate:auto` | on its own: an unattended run takes it to a pull request | what to do is clear from the issue, and no decision is left that the maintainer would care about |
+| `gate:manual` | the maintainer starts it, in a session | a decision that changes what gets built, a design, a direct change to production, work that is the maintainer's own or another team's, or an issue too vague to work from |
 
-The gate is not the priority: a `p1` bug with a clear repro and one obvious fix is `gate:auto`, and a `p3` feature that could be built three ways is `gate:design`. Agents set it, since a maintainer who sorts issues into gates is doing the in gate again. They set it once they have the full picture of the work, which is often later than when the issue is opened: an issue with no gate has not been scoped yet. An investigation has a gate of its own, usually `gate:auto`, and the work it finds gets a new one. Like the priority, the gate moves when the picture changes, and the agent that moves it comments why. For now it is only recorded: the maintainer still starts every issue, and the labels and those comments are there to be compared with what the issues turned out to need.
+- **The gate is about the next step, and only about whether it needs the maintainer.** It is not the priority, the size of the work, or how sensitive the code is. A confirmed bug with one clear fix in the auth code is `gate:auto`: skipping the in gate does not skip the out gate, where every pull request is still reviewed. A little ambiguity is fine for the same reason. The agent makes the small call, lists it in the pull request, and a wrong one costs a rejected pull request.
+- **Agents set it,** when they know the work, and they make the issue's body true first, because an unattended run has only the issue to go on. A maintainer who sorts issues into gates is doing the in gate again.
+- **It moves.** An investigation is usually `gate:auto`, and what it finds may not be: a run that hits a real decision stops, writes down what it found and what it needs, and sets `gate:manual`. A session that answered the open question sets `gate:auto`. While an issue is `now` its gate is left alone, and whoever lets go of it sets the gate for what is left.
+
+**The unattended runs** are the in gate skipped. At 02:00 Kyiv on workdays a timer takes the `gate:auto` issues that are not `now` or `blocked`, by priority and then age, up to a daily limit (3 to begin with, one number in a file), and gives each a fresh worktree and a Claude session. The session checks the issue against today's code first, then works it up to a pull request. It never merges, never deploys, and treats production as read only. The morning brief lists what ran: the pull requests waiting for a merge, and the runs that stopped, each with the command that resumes its session.
+
+### Not built yet
+
+- **A gate between the two,** for issues that are clear except for a few answers only the maintainer has. An agent would scope the issue alone and write the questions into it, each answerable in a line; the maintainer would answer a batch of them in one sitting, with no worktree; the issue would then be `gate:auto`. It was left out because it adds a way of working of its own, and the first goal is to get the clear issues started. Today such an issue is `gate:manual`.
+- **The out gate.** A review by an agent on every pull request, so that the maintainer's own reading goes where the review points.
+- **After the merge of an unattended run.** Its session is gone by then, so nothing follows the change into production. A fix that needs proof gets its `verify` line before the merge, and the brief measures it.
 
 | Path | What |
 | --- | --- |
 | `jira-sync/` | Composite action: the Jira mirror (`event`, `backfill`, `discover`) |
 | `brief/` | The morning brief: gathers each repo's material, runs a Claude session on it, sends one Telegram message (`prompt.md` is what the session is told) |
+| `dispatch/` | The unattended runs: picks the `gate:auto` issues, gives each a worktree and a session (`prompt.md` is what the session is told) |
 | `digest/` | The label-and-date summary the brief uses for its facts and as its fallback; `--print` locally for a quick overview |
-| `scheduler/` | The devbox timer that runs the brief at 08:00 Kyiv (`install.sh`) |
+| `scheduler/` | The devbox timers, both on workdays: the unattended runs at 02:00 Kyiv and the brief at 08:00 (`install.sh`) |
 | `templates/workflows/` | The workflows `install.mjs` copies into a project: Jira sync, cleanup on close, and a non-blocking PR issue-link check |
 | `templates/agents-block.md` | The shared rules, kept between markers in each project's `AGENTS.md` |
-| `templates/agents-project.md` | Stub for the project's own section: Jira key, priority wording, critical areas, extra labels |
+| `templates/agents-project.md` | Stub for the project's own section: Jira key, priority wording, extra labels |
 | `templates/migration-prompt.md` | Prompt for moving a repo's doc-based tracking into issues |
+| `templates/gate-prompt.md` | Prompt for setting a gate on every open issue, when gates are turned on in a project |
 | `install.mjs`, `labels.sh`, `labels.tsv` | Install or update a project; create its labels |
 
 Tests: `node --test`.

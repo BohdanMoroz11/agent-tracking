@@ -64,13 +64,8 @@ function main() {
   );
   writeFileSync(agents, after);
   console.log(`${before === after ? 'unchanged' : 'updated'} ${relative(target, agents) || 'AGENTS.md'}`);
-  if (after.includes('TODO-KEY') || /`p[12]`: TODO/.test(after) || /\*\*Critical areas\*\*[^\n]*: TODO/.test(after)) {
-    console.log(`\nfill in "${PROJECT_HEADING}" in AGENTS.md: the Jira key, the p1/p2 wording and the critical areas`);
-  }
-  // The project's own section is never rewritten, so one installed before the
-  // gate labels existed has no critical areas for `gate:auto` to stay out of.
-  if (!after.includes('**Critical areas**')) {
-    console.log(`\nadd a "**Critical areas**" line to "${PROJECT_HEADING}" in AGENTS.md (see templates/agents-project.md)`);
+  if (after.includes('TODO-KEY') || /`p[12]`: TODO/.test(after)) {
+    console.log(`\nfill in "${PROJECT_HEADING}" in AGENTS.md: the Jira key and the p1/p2 wording`);
   }
 }
 

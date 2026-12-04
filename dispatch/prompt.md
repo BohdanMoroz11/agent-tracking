@@ -1,0 +1,40 @@
+You are starting issue #{{NUMBER}} of {{REPO}} on your own. This is an unattended run: nobody is watching this session and nobody will answer a question. The maintainer (the user) sees the pull request you open, and one line about this run in the morning brief. You are in a fresh worktree on the branch `{{BRANCH}}`, cut from the default branch.
+
+The issue is labelled `gate:auto`: someone judged that it can be done without a decision from the user. Work it the way this repo's AGENTS.md says to work any issue, with the differences below.
+
+**Check first that the issue is still true.** Read it with its comments (`gh issue view {{NUMBER}} --comments`). The body may be weeks old, so check what it claims against the code as it is today, and against production when that is how you would confirm it.
+
+- If it is already fixed or no longer applies, comment the evidence, close the issue, and stop.
+- If the cause is not known yet, find it before you plan a fix. A body that guesses a cause is a guess.
+
+**Stop when it turns out not to be `gate:auto`.** That is when a decision is left that changes what gets built, when the cause you found makes the fix a different job from the one the issue describes, when the work means changing production directly and not through a pull request, or when it needs someone outside. Then:
+
+1. comment on the issue what you found and exactly what is needed from the user (the question with its options, or the step that is theirs);
+2. replace `gate:auto` with `gate:manual`, comment `gate: auto → manual: <why>`, and take `now` off;
+3. open no pull request, and stop.
+
+Stopping there is a good result. A guess built into a pull request is not. But a small choice the user would accept either way is yours: make it and carry on.
+
+**Otherwise do the work, up to a pull request.** Run the checks this repo expects before a PR. Then open it, not as a draft, with `Fixes #{{NUMBER}}`. Its body is for a reader who did not see the task take shape:
+
+- what the issue was, in a line or two;
+- what you changed, and how you checked it;
+- **Choices made:** each call you made that the issue did not settle, one line each, with the alternative;
+- anything they should look at closely.
+
+**Limits of an unattended run.**
+
+- Never merge, and never deploy.
+- Production and every outside system are read only. Change nothing there, and send nothing to anyone outside (no email, no message, no ticket).
+- Stay on this issue. What you find outside it becomes a new issue, as AGENTS.md says, with a gate if you know the work well enough to set one.
+- Your part ends at the pull request: nobody resumes this session after the merge. If the fix needs time or data in production to prove, put the `**Verify:** … · **On:** <date>` line on the issue now and add the `verify` label, with the date counted from the next workday. Both stay when the PR closes the issue, and the morning brief measures it.
+
+**Your reply.** A few lines on what you did. Its last line is exactly one of:
+
+- `RESULT: PR <url>`
+- `RESULT: STOPPED <one line: what the issue needs from the user>`
+- `RESULT: CLOSED <one line: why it no longer applies>`
+
+---
+
+#{{NUMBER}} {{TITLE}}

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Install (or update) the morning brief timer as a systemd user unit on this machine.
+# Install (or update) the two timers as systemd user units on this machine: the
+# morning brief (08:00 Kyiv) and the unattended runs before it (02:00 Kyiv), both
+# on workdays.
 #
 #   scheduler/install.sh
 #
@@ -7,7 +9,9 @@
 # timer runs without a login session; node and claude installed for this user;
 # ~/.config/agent-tracking/telegram.env (TELEGRAM_BOT_TOKEN=…, TELEGRAM_CHAT_ID=…).
 # Creates ~/.config/agent-tracking/repos if missing; add a repo to it when a
-# project joins (RUNBOOK.md). Removes the old digest timer, which it replaces.
+# project joins (RUNBOOK.md). Creates ~/.config/agent-tracking/dispatch-limit
+# (how many unattended runs a day; 0 turns them off) if missing. Removes the old
+# digest timer, which the brief replaced.
 set -euo pipefail
 
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,20 +34,26 @@ if systemctl --user list-unit-files agent-tracking-digest.timer --no-legend 2>/d
   rm -f "$UNITS"/agent-tracking-digest{.timer,.service,-failed.service}
   echo "removed the old digest timer"
 fi
-for unit in agent-tracking-brief.service agent-tracking-brief-failed.service; do
+for unit in agent-tracking-{brief,dispatch}{,-failed}.service; do
   sed -e "s#%KIT%#$KIT#g" -e "s#%NODE%#$NODE#g" -e "s#%PATH%#$RUN_PATH#g" "$KIT/scheduler/$unit" > "$UNITS/$unit"
 done
-cp "$KIT/scheduler/agent-tracking-brief.timer" "$UNITS/agent-tracking-brief.timer"
+cp "$KIT"/scheduler/agent-tracking-{brief,dispatch}.timer "$UNITS/"
 if [[ ! -e "$REPOS" ]]; then
   printf '# Repos the morning brief covers: owner/name [checkout] [title], one per line.\n' > "$REPOS"
   echo "created $REPOS — add owner/name lines to it"
+fi
+if [[ ! -e "$CONF/dispatch-limit" ]]; then
+  echo 3 > "$CONF/dispatch-limit"
+  echo "created $CONF/dispatch-limit: up to 3 unattended runs a day (0 turns them off)"
 fi
 [[ -r "$CONF/telegram.env" ]] || echo "warning: no $CONF/telegram.env, so the brief cannot be sent and a failure sends no alert"
 
 [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" == yes ]] ||
   echo "warning: lingering is off, so the timer only runs while you are logged in (loginctl enable-linger $USER)"
 systemctl --user daemon-reload
-systemctl --user enable --now agent-tracking-brief.timer
-systemctl --user list-timers agent-tracking-brief.timer --no-pager
-echo "Test it the way the timer runs it (this runs the agents and sends the brief):"
+systemctl --user enable --now agent-tracking-brief.timer agent-tracking-dispatch.timer
+systemctl --user list-timers 'agent-tracking-*' --no-pager
+echo "Test the brief the way the timer runs it (this runs the agents and sends the brief):"
 echo "  systemctl --user start agent-tracking-brief.service && journalctl --user -u agent-tracking-brief.service -n 20 -o cat"
+echo "See what the unattended runs would start tonight (this starts nothing):"
+echo "  node $KIT/dispatch/dispatch.mjs"
