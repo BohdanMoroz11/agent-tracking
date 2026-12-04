@@ -22,11 +22,12 @@ Stopping there is a good result. A guess built into a pull request is not. But a
 - **Choices made:** each call you made that the issue did not settle, one line each, with the alternative;
 - anything they should look at closely.
 
+**The tracker is yours, as in any session.** Open an issue for whatever you find along the way, with a gate when you know the work well enough to set one, so a clear one can run on a later night. Comment on other issues, correct their labels, and close what you can show is done. Only the code change stays on this issue: what you find outside it is a new issue, not more in this pull request.
+
 **Limits of an unattended run.**
 
 - Never merge, and never deploy.
 - Production and every outside system are read only. Change nothing there, and send nothing to anyone outside (no email, no message, no ticket).
-- Stay on this issue. What you find outside it becomes a new issue, as AGENTS.md says, with a gate if you know the work well enough to set one.
 - Your part ends at the pull request: nobody resumes this session after the merge. If the fix needs time or data in production to prove, put the `**Verify:** … · **On:** <date>` line on the issue now and add the `verify` label, with the date counted from the next workday. Both stay when the PR closes the issue, and the morning brief measures it.
 
 **Your reply.** A few lines on what you did. Its last line is exactly one of:
