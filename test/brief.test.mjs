@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRepos, shouldBrief, toMessages, toTelegram } from '../brief/brief.mjs';
+import { parseRepos, runLine, shouldBrief, toMessages, toTelegram } from '../brief/brief.mjs';
 
 const TZ = 'Europe/Kyiv';
 const at = s => new Date(`${s}T06:00:00Z`);
@@ -26,6 +26,15 @@ test('a quiet repo speaks only when a date comes due, or on Monday if anything i
   // Monday: overdue items get raised again.
   assert.deepEqual(shouldBrief({ since: at('2026-11-06'), now: at('2026-11-09'), tz: TZ, activity: false, open, verify }), ['Monday, overdue items']);
   assert.deepEqual(shouldBrief({ since: at('2026-11-06'), now: at('2026-11-07'), tz: TZ, activity: true, open: [], verify: [] }), ['activity']);
+});
+
+test('unattended runs make a quiet repo speak, and stopped runs carry their resume command', () => {
+  assert.deepEqual(shouldBrief({ since: at('2026-11-05'), now: at('2026-11-06'), tz: TZ, activity: false, open: [], verify: [], runs: [{}] }), ['unattended runs']);
+  const run = { issue: 7, title: 'flaky spec', sessionId: 'abc', worktree: '/w/r/7' };
+  assert.equal(runLine({ ...run, outcome: 'pr', detail: 'https://github.com/o/r/pull/9' }), "- #7 flaky spec: opened https://github.com/o/r/pull/9, waiting for the user's merge.");
+  assert.match(runLine({ ...run, outcome: 'stopped', detail: 'pick the retention period' }), /needs the user: pick the retention period\. Resume: `cd \/w\/r\/7 && claude --resume abc`$/);
+  assert.match(runLine({ ...run, outcome: 'failed', detail: 'timed out after 2 hours' }), /FAILED: timed out after 2 hours\. Resume: /);
+  assert.match(runLine({ ...run, outcome: 'unclear', detail: 'done' }), /ended without saying how/);
 });
 
 test('telegram: escapes, links issue numbers, and adds the resume line', () => {

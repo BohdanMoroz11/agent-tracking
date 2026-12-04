@@ -4,7 +4,7 @@ Move this repo's work tracking into GitHub issues. Read the "Work tracking" and 
 
 2. **Verify each item before proposing it.** Check the code, git log and merged PRs: an item that already shipped is not an issue. Record what you checked.
 
-3. **Write the proposal to a scratch file, not to GitHub.** One entry per issue: title, type, priority, state, extra labels, the Waiting line if any, and a body (what, evidence with its source, done when). Then list separately:
+3. **Write the proposal to a scratch file, not to GitHub.** One entry per issue: title, type, priority, a gate (`gate:auto` or `gate:manual`) where you know the work well enough to set one, state, extra labels, the Waiting line if any, and a body (what, evidence with its source, done when). Then list separately:
    - items you dropped, and why (shipped, obsolete, duplicate);
    - docs to archive or trim, and the status text to delete from them;
    - anything you could not decide.

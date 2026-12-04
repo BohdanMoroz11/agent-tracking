@@ -4,4 +4,4 @@ Description=agent-tracking: alert on Telegram that the morning brief failed
 [Service]
 Type=oneshot
 # Installed by scheduler/install.sh, which fills in the kit's path.
-ExecStart=%KIT%/scheduler/notify-failure.sh
+ExecStart=%KIT%/scheduler/notify-failure.sh agent-tracking-brief.service "the morning brief failed, so it was not sent"

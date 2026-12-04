@@ -61,6 +61,12 @@ test('blocked with no Recheck date is a label problem', () => {
   assert.match(s.labelProblems[0].problem, /no Recheck/);
 });
 
+test('two gate labels are a label problem; one gate or none is not', () => {
+  const two = issue(['bug', 'p2', 'gate:auto', 'gate:manual']);
+  const s = summarize({ open: [two, issue(['bug', 'p2', 'gate:manual']), issue(['bug', 'p2'])], closed: [], now, tz: TZ });
+  assert.deepEqual(s.labelProblems.map(i => [i.number, i.problem]), [[two.number, '2 gate labels']]);
+});
+
 test('titles are escaped and a long digest fits in one Telegram message', () => {
   const open = Array.from({ length: 200 }, () => issue(['bug', 'next', 'p2'], { title: 'a <b> & c '.repeat(10) }));
   const s = summarize({ open: open.map(i => ({ ...i, labels: [{ name: 'feature' }, { name: 'now' }, { name: 'p2' }] })), closed: [], now, tz: TZ });
@@ -90,7 +96,9 @@ test('closed fixes labelled verify come back on their date, and wait until then'
   const later = closedFix('2026-10-06');
   const undated = closedFix(null);
   const openWithVerify = issue(['bug', 'p2', 'verify']);
-  const s = summarize({ open: [openWithVerify], closed: [], verify: [later, due, undated], now, tz: TZ });
+  // An unattended run sets `verify` while its PR is open, so `now` excuses it.
+  const inFlight = issue(['bug', 'p2', 'now', 'verify']);
+  const s = summarize({ open: [openWithVerify, inFlight], closed: [], verify: [later, due, undated], now, tz: TZ });
 
   assert.deepEqual(s.verifyDue.map(i => i.number), [due.number]);
   assert.deepEqual(s.verifyLater.map(i => [i.number, i.on]), [[later.number, '2026-10-06']]);

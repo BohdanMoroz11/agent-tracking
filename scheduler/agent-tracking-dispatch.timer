@@ -1,0 +1,12 @@
+[Unit]
+Description=agent-tracking: unattended runs at 02:00 Kyiv time, on workdays
+
+[Timer]
+# Early enough that the runs are over before the 08:00 brief, which reports them.
+# Workdays only, like the brief.
+OnCalendar=Mon..Fri *-*-* 02:00:00 Europe/Kyiv
+# No Persistent=: a night that was missed is not made up for during the day,
+# when the runs would compete with the user's own sessions.
+
+[Install]
+WantedBy=timers.target

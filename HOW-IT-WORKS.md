@@ -12,12 +12,16 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
                   ┌──────────────────┴────────────────────┐
       issue event │                                       │ read, check, comment
                   ▼                                       │
-   tracking-jira-sync.yml, tracking-on-close.yml     morning brief ◄── devbox timer, 08:00 Kyiv
+   tracking-jira-sync.yml, tracking-on-close.yml     morning brief ◄── devbox timer, 08:00 Kyiv, workdays
    (GitHub Actions)                                  (devbox: a Claude session per active repo)
                   │                                       │
                   ▼                                       ▼
          Jira (one project per repo,             Telegram (one message, all repos,
          read-only for the team)                 each with a session id to resume)
+
+   unattended runs ◄── devbox timer, 02:00 Kyiv, workdays
+   (devbox: a worktree and a Claude session per `gate:auto` issue; each ends in a
+   pull request or a stop, and the morning brief reports them)
 ```
 
 | Piece | Lives in | Started by | Needs |
@@ -25,19 +29,20 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
 | Rules for agents | each repo's `AGENTS.md`, between the `agent-tracking` markers, plus its own "Work tracking in this repo" section | read by every agent at session start | nothing |
 | Jira mirror | `jira-sync/` here; `.github/workflows/tracking-jira-sync.yml` in each repo | every issue event (opened, edited, labeled, closed…), or by hand for `discover` / `backfill` | secrets `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`; variable `JIRA_PROJECT_KEY` (unset = off) |
 | Cleanup on close | `.github/workflows/tracking-on-close.yml` in each repo | an issue closing | nothing |
-| Morning brief | `brief/` here, run on the devbox | the devbox timer, 08:00 Kyiv, every day | `claude` logged in; `~/.config/agent-tracking/repos`; `~/.config/agent-tracking/telegram.env`; a checkout of each repo |
+| Morning brief | `brief/` here, run on the devbox | the devbox timer, 08:00 Kyiv, Monday to Friday | `claude` logged in; `~/.config/agent-tracking/repos`; `~/.config/agent-tracking/telegram.env`; a checkout of each repo |
+| Unattended runs | `dispatch/` here, run on the devbox | the devbox timer, 02:00 Kyiv, Monday to Friday | the same as the brief, plus `~/.config/agent-tracking/dispatch-limit` |
 | PR ↔ issue check | `.github/workflows/tracking-issue-link.yml` in each repo | every PR | nothing; it only warns, never fails |
 | Labels | `labels.tsv` here, plus each repo's `.github/tracking-labels.tsv` | `labels.sh`, by hand | `gh` |
 
-The Jira sync runs from the moving `v1` tag of this repo, so a fix to it reaches every project once the tag moves. The brief runs from this checkout on the devbox, so a change to it lands with `git pull`. Templates (workflows, the AGENTS.md block) are copied into each repo by `install.mjs` and need a re-install and a PR per repo.
+The Jira sync runs from the moving `v1` tag of this repo, so a fix to it reaches every project once the tag moves. The brief and the unattended runs run from this checkout on the devbox, so a change to them lands with `git pull`. Templates (workflows, the AGENTS.md block) are copied into each repo by `install.mjs` and need a re-install and a PR per repo.
 
 ## The morning brief
 
-The timer runs `brief/brief.mjs --send`. For each repo in `~/.config/agent-tracking/repos` (`owner/name [checkout] [title]`, checkout defaulting to `~/projects/<name>`):
+The timer runs `brief/brief.mjs --send` on workdays, so Monday's brief covers the weekend. For each repo in `~/.config/agent-tracking/repos` (`owner/name [checkout] [title]`, checkout defaulting to `~/projects/<name>`):
 
 1. **Is there anything to say?** It takes part when something happened since its last brief (issues, PRs, commits), when a recheck or verify date came due since then, or on Monday when anything is overdue. A quiet repo costs nothing and sends nothing, so a side project that sat for a week stays silent until a date comes due.
-2. **Material.** A script gathers the issues that moved, are due or are in progress with their comments, one line for every other open issue, the PRs and commits since the last brief, the facts from labels and dates (so nothing due is skipped), and the last three briefs (so it does not repeat itself).
-3. **A Claude session** in the repo's checkout (`claude -p`, auto mode, the user's own settings) runs the due checks first: it measures each due `verify` and removes the label or reopens the issue, looks into each due recheck and comments what it found. Then it writes the brief, a few short lines from an observer: what changed that matters, what waits on the user, the check results, and anything that has looked off long enough to be worth a look. It asks no questions and offers no work. It never edits the checkout. The prompt is `brief/prompt.md`.
+2. **Material.** A script gathers the issues that moved, are due or are in progress with their comments, one line for every other open issue, the PRs and commits since the last brief, the unattended runs that ended since then, the facts from labels and dates (so nothing due is skipped), and the last three briefs (so it does not repeat itself).
+3. **A Claude session** in the repo's checkout (`claude -p`, auto mode, the user's own settings) runs the due checks first: it measures each due `verify` and removes the label or reopens the issue, looks into each due recheck and comments what it found. Then it writes the brief, a few short lines from an observer: what changed that matters, what waits on the user, what ran on its own overnight, the check results, and anything that has looked off long enough to be worth a look. It asks no questions and offers no work. It never edits the checkout. The prompt is `brief/prompt.md`.
 4. **One Telegram message**, every repo's section in it (split between lines into more messages when it is over Telegram's limit), each ending with `cd <checkout> && claude --resume <id>`. Run that to dig into something: the session still has everything it read.
 
 State, saved only once Telegram took the brief, so a brief does not repeat the last ones: `~/.local/state/agent-tracking/brief/<repo>/` holds `last-run` and `briefs/<date>.txt`. Deleting a repo's `last-run` makes its next brief cover the last 24 hours.
@@ -57,10 +62,31 @@ journalctl --user -u agent-tracking-brief.service -n 20 -o cat
 
 To see a brief without sending it: `node brief/brief.mjs [--repo name] [--force]`. That still runs the checks, which comment on issues. `--dry` only writes each repo's prompt to its state directory.
 
+## The unattended runs
+
+The timer runs `dispatch/dispatch.mjs --run` at 02:00 Kyiv on workdays, early enough to be over before the brief.
+
+1. **The queue.** From every repo in `~/.config/agent-tracking/repos`: the open issues labelled `gate:auto` that are not `now` or `blocked`, by priority and then oldest first, across the repos together. An issue that already had a run is not started again.
+2. **The limit.** `~/.config/agent-tracking/dispatch-limit` holds one number: how many runs may start in a day, over all repos. It starts at 3, and 0 turns the runs off.
+3. **A run.** Each issue gets a worktree in `~/.local/share/agent-tracking/worktrees/<repo>/<issue>`, on a branch `auto/<issue>` cut from the default branch, and a Claude session in it (`claude -p`, auto mode, the user's own settings), three at a time, two hours at most. The session is told what `dispatch/prompt.md` says: check the issue against today's code first; do the work up to a pull request; never merge, never deploy, change nothing in production; and stop when the issue turns out to need the user. It keeps the tracker as any session does: it opens issues for what it finds, with a gate when it knows the work, and comments on, relabels and closes others.
+4. **How a run ends.**
+   - **A pull request** with `Fixes #N`, waiting for the user. The issue stays `now` until the merge closes it.
+   - **A stop:** the issue needs the user after all. The session comments what it found and what it needs, and sets `gate:manual`.
+   - **A close:** the issue was already fixed or no longer applies, with the evidence in a comment.
+   - **A failure** (a timeout, `claude` logged out, a usage limit): the script sets the issue to `gate:manual` with a comment, starts nothing more that night, and the service fails, which sends a Telegram alert.
+5. **The report.** Each run is recorded in `~/.local/state/agent-tracking/dispatch/<repo>/runs.jsonl`, and the morning brief lists the ones that ended since the last brief. A stopped or failed run comes with `cd <worktree> && claude --resume <id>`.
+
+Worktrees are removed once their issue is closed. Until then the worktree is also what marks the issue as already run.
+
+`node dispatch/dispatch.mjs` with no flags prints the queue and what would start, and starts nothing.
+
+**What it relies on.** The rules a run works under are instructions, as in any session the user starts: nothing technical stops a session in auto mode from doing what the user's own sessions can do. Every result still passes through the user's merge.
+
 ## When the brief doesn't arrive
 
-1. **Did the timer fire?** `systemctl --user list-timers agent-tracking-brief.timer` shows the last and next run; `journalctl --user -u agent-tracking-brief.service --since today` shows one line per repo (skipped as quiet, briefing, turns and cost) or the error.
-2. **The usual causes:**
+1. **Was it a workday?** There is no brief on Saturday or Sunday.
+2. **Did the timer fire?** `systemctl --user list-timers agent-tracking-brief.timer` shows the last and next run; `journalctl --user -u agent-tracking-brief.service --since today` shows one line per repo (skipped as quiet, briefing, turns and cost) or the error.
+3. **The usual causes:**
    - **`command not found` or `spawnSync claude ENOENT`:** something is not on the unit's `PATH`. Re-run `scheduler/install.sh` after node or claude moved.
    - **`claude failed`:** run the same thing by hand in the repo's checkout (`node brief/brief.mjs --repo name --force`); a logged-out claude or an exhausted plan shows there.
    - **`Telegram sendMessage → 403`:** `TELEGRAM_CHAT_ID` is wrong. The bot's own id, which is the number before the `:` in its token, is not a chat id.
@@ -77,6 +103,7 @@ To see a brief without sending it: `node brief/brief.mjs [--repo name] [--force]
 
 - **GitHub is the source of truth.** The team reads Jira; nobody edits it.
 - **State is a label:** `now` (in progress, for as long as the work takes), `blocked`, or none. Closing an issue clears its state and Waiting line on its own. A shipped fix that needs proof closes anyway, with the `verify` label and a `**Verify:** … · **On:** date` line; the brief measures it on that date.
+- **The gate is a label too:** `gate:auto` (an unattended run starts it) or `gate:manual` (the user starts it), as defined in the [README](README.md#the-workflow-it-is-built-for). Agents set it once they know the work, and change it with a comment that starts `gate:`. An issue with no gate has not been scoped yet, which is not a label problem; two gates on one issue are. Nobody changes the gate of an issue that is `now`.
 - **Agents finish what they start:** they take the next step themselves when they can, and otherwise say what an issue needs to close and from whom.
 - **Docs hold no status.** Anything with a date or a "next step" is an issue.
 

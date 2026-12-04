@@ -10,3 +10,5 @@ p1	b60205	Priority: see AGENTS.md → Work tracking in this repo
 p2	fbca04	Priority: see AGENTS.md → Work tracking in this repo
 p3	c2e0c6	Priority: see AGENTS.md → Work tracking in this repo
 verify	fbca04	A shipped fix waiting for proof; body has Verify and On
+gate:auto	bfdadc	Gate: can be done without the user; an unattended run starts it
+gate:manual	f9d0c4	Gate: the user starts it (a decision, a design, or work that is theirs)
