@@ -1,5 +1,5 @@
 [Unit]
-Description=agent-tracking: unattended runs (a session and a pull request per gate:auto issue, up to the daily limit)
+Description=agent-tracking: unattended runs (a session and a pull request per gate:auto issue, up to each project's daily limit)
 Wants=network-online.target
 After=network-online.target
 # A failure sends a Telegram alert instead of only a journal line.

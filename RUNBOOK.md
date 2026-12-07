@@ -23,7 +23,7 @@ You only do this the first time.
 4. **The timers** on the devbox, both on workdays: the unattended runs at 02:00 Kyiv ([how they work](HOW-IT-WORKS.md#the-unattended-runs)) and the morning brief at 08:00 ([how it works](HOW-IT-WORKS.md#the-morning-brief)):
    1. `claude` installed and logged in, with the same settings you work with (it runs in auto mode and reads production the way your sessions do), and `gh` logged in.
    2. `~/.config/agent-tracking/telegram.env`, mode 600, with `TELEGRAM_BOT_TOKEN=…` and `TELEGRAM_CHAT_ID=…`. The brief and the failure alert are sent with it.
-   3. `~/projects/agent-tracking/scheduler/install.sh`. It installs the two systemd user timers, and creates `~/.config/agent-tracking/repos`, the list of repos they cover, and `~/.config/agent-tracking/dispatch-limit`, the number of unattended runs a day (3; put 0 there to turn them off). Then test it **through systemd**, as the script prints. A run from your own shell can pass while the timer fails, as [HOW-IT-WORKS](HOW-IT-WORKS.md#the-morning-brief) explains.
+   3. `~/projects/agent-tracking/scheduler/install.sh`. It installs the two systemd user timers, and creates `~/.config/agent-tracking/repos`, the list of repos they cover, and `~/.config/agent-tracking/dispatch-limit`, the number of unattended runs a day for each project (2; put 0 there to turn them off, or add a line `name number` for one project). Then test it **through systemd**, as the script prints. A run from your own shell can pass while the timer fails, as [HOW-IT-WORKS](HOW-IT-WORKS.md#the-morning-brief) explains.
 
 ## Per project
 

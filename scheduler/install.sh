@@ -10,7 +10,7 @@
 # ~/.config/agent-tracking/telegram.env (TELEGRAM_BOT_TOKEN=…, TELEGRAM_CHAT_ID=…).
 # Creates ~/.config/agent-tracking/repos if missing; add a repo to it when a
 # project joins (RUNBOOK.md). Creates ~/.config/agent-tracking/dispatch-limit
-# (how many unattended runs a day; 0 turns them off) if missing. Removes the old
+# (how many unattended runs a day for each project; 0 turns them off) if missing. Removes the old
 # digest timer, which the brief replaced.
 set -euo pipefail
 
@@ -43,8 +43,12 @@ if [[ ! -e "$REPOS" ]]; then
   echo "created $REPOS — add owner/name lines to it"
 fi
 if [[ ! -e "$CONF/dispatch-limit" ]]; then
-  echo 3 > "$CONF/dispatch-limit"
-  echo "created $CONF/dispatch-limit: up to 3 unattended runs a day (0 turns them off)"
+  cat > "$CONF/dispatch-limit" <<'EOF2'
+# Unattended runs a day, for each project. 0 turns them off.
+# For one project, add a line with its name and a number: myapp 4
+2
+EOF2
+  echo "created $CONF/dispatch-limit: up to 2 unattended runs a day for each project (0 turns them off)"
 fi
 [[ -r "$CONF/telegram.env" ]] || echo "warning: no $CONF/telegram.env, so the brief cannot be sent and a failure sends no alert"
 
