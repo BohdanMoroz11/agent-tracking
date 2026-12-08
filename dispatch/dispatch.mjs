@@ -1,5 +1,5 @@
 // Unattended runs: starts the issues labelled `gate:auto`, each in its own worktree
-// with its own Claude session, up to a daily limit. A run ends in a pull request, in
+// with its own Claude session, up to each project's daily limit. A run ends in a pull request, in
 // a stop (the issue needs the user after all, and is now `gate:manual`) or in a close
 // (it no longer applies). Nothing is merged or deployed. The morning brief reports
 // the runs. Started on workday nights by the devbox timer (HOW-IT-WORKS.md).
@@ -7,13 +7,14 @@
 //   node dispatch/dispatch.mjs                # print the queue and what would start; run nothing
 //   node dispatch/dispatch.mjs --run          # start them
 //   node dispatch/dispatch.mjs --repo myapp   # only this repo (name or owner/name); repeatable
-//   node dispatch/dispatch.mjs --limit 5      # today's limit, instead of the configured one
+//   node dispatch/dispatch.mjs --limit 5      # today's limit for every project, instead of the configured ones
 //
-// Repos come from ~/.config/agent-tracking/repos, as for the brief. The limit is the
-// number in ~/.config/agent-tracking/dispatch-limit (default 3; 0 turns the runs off),
-// counted per day across all repos. The order is priority, then age. Issues that are
-// `now` or `blocked` are skipped. Worktrees go to ~/.local/share/agent-tracking/worktrees
-// and are removed once their issue is closed.
+// Repos come from ~/.config/agent-tracking/repos, as for the brief. The limit is how
+// many runs a project may start in a day, from ~/.config/agent-tracking/dispatch-limit:
+// a number on its own is for every project (default 2; 0 turns the runs off), and a
+// line `name number` is for that project. The order is priority, then age. Issues that
+// are `now` or `blocked` are skipped. Worktrees go to
+// ~/.local/share/agent-tracking/worktrees and are removed once their issue is closed.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -29,7 +30,7 @@ const TZ = process.env.DIGEST_TZ || 'Europe/Kyiv';
 const CONFIG = process.env.AGENT_TRACKING_REPOS || join(HOME, '.config/agent-tracking/repos');
 const LIMIT_FILE = process.env.AGENT_TRACKING_DISPATCH_LIMIT || join(HOME, '.config/agent-tracking/dispatch-limit');
 const WORKTREES = process.env.AGENT_TRACKING_WORKTREES || join(HOME, '.local/share/agent-tracking/worktrees');
-const DEFAULT_LIMIT = 3;
+const DEFAULT_LIMIT = 2;
 const AT_ONCE = 3;
 const RUN_TIMEOUT = 2 * 60 * 60 * 1000;
 
@@ -56,12 +57,29 @@ export function parseResult(text) {
   return { outcome: { PR: 'pr', STOPPED: 'stopped', CLOSED: 'closed' }[m[1].toUpperCase()], detail: m[2].trim() };
 }
 
-export function parseLimit(text) {
-  const n = Number.parseInt((text ?? '').replace(/#.*/g, '').trim(), 10);
-  return Number.isInteger(n) && n >= 0 ? n : DEFAULT_LIMIT;
+// The limits file. A number on its own is for every project; `name number` is for
+// that project (the repo's name, or owner/name). A line that is neither is ignored.
+export function parseLimits(text) {
+  const limits = { every: DEFAULT_LIMIT, of: {} };
+  for (const line of (text ?? '').split('\n').map(l => l.replace(/#.*/, '').trim()).filter(Boolean)) {
+    const m = line.match(/^(?:(\S+?)[\s:=]+)?(\d+)$/);
+    if (!m) continue;
+    if (m[1]) limits.of[m[1]] = Number(m[2]);
+    else limits.every = Number(m[2]);
+  }
+  return limits;
 }
 
+export const limitFor = (limits, cfg) => limits.of[cfg.repo] ?? limits.of[cfg.name] ?? limits.every;
+
 export const startedOn = (runs, day, tz) => runs.filter(r => localDate(new Date(r.started), tz) === day).length;
+
+// What starts now: the queue in its order, each project up to what is left of its
+// limit today (`left`, by repo name).
+export function pick(waiting, left) {
+  const room = { ...left };
+  return waiting.filter(({ cfg }) => room[cfg.name]-- > 0);
+}
 
 // ---------------------------------------------------------------- I/O
 
@@ -148,7 +166,7 @@ async function main() {
   const run = args.includes('--run');
   const only = args.flatMap((a, i) => (a === '--repo' ? [args[i + 1]] : []));
   const limitArg = args.flatMap((a, i) => (a === '--limit' ? [args[i + 1]] : []))[0];
-  const limit = parseLimit(limitArg ?? (existsSync(LIMIT_FILE) ? readFileSync(LIMIT_FILE, 'utf8') : ''));
+  const limits = parseLimits(limitArg ?? (existsSync(LIMIT_FILE) ? readFileSync(LIMIT_FILE, 'utf8') : ''));
   const now = new Date();
   const token = githubToken();
   const repos = parseRepos(readFileSync(CONFIG, 'utf8')).filter(r => !only.length || only.includes(r.name) || only.includes(r.repo));
@@ -165,9 +183,15 @@ async function main() {
   // An issue whose worktree is still there has had its run: it is not started twice.
   const waiting = queue(gathered).filter(({ cfg, issue }) => !existsSync(join(WORKTREES, cfg.name, String(issue.number))));
   const today = localDate(now, TZ);
-  const done = parseRepos(readFileSync(CONFIG, 'utf8')).reduce((n, cfg) => n + startedOn(readRuns(cfg.name), today, TZ), 0);
-  const picks = waiting.slice(0, Math.max(0, limit - done));
-  console.error(`limit ${limit} a day, ${done} started today; ${waiting.length} in the queue, ${picks.length} to start`);
+  const left = {};
+  const said = repos.map(cfg => {
+    const limit = limitFor(limits, cfg);
+    const done = startedOn(readRuns(cfg.name), today, TZ);
+    left[cfg.name] = limit - done;
+    return `${cfg.name} ${limit}${done ? ` (${done} started today)` : ''}`;
+  });
+  const picks = pick(waiting, left);
+  console.error(`runs a day: ${said.join(', ')}; ${waiting.length} in the queue, ${picks.length} to start`);
   if (!run) {
     for (const { cfg, issue } of waiting) {
       console.log(`${picks.some(p => p.issue === issue) ? 'start' : '  -  '} ${cfg.name} #${issue.number} [${labelsOf(issue).filter(l => /^p[1-3]$/.test(l)).join('') || 'no priority'}] ${issue.title}`);

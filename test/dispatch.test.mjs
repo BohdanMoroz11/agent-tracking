@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseLimit, parseResult, queue, startedOn } from '../dispatch/dispatch.mjs';
+import { limitFor, parseLimits, parseResult, pick, queue, startedOn } from '../dispatch/dispatch.mjs';
 
 const TZ = 'Europe/Kyiv';
 let n = 0;
@@ -32,12 +32,23 @@ test('a run says how it ended on its last RESULT line', () => {
   assert.equal(parseResult('').outcome, 'unclear');
 });
 
-test('the limit file holds one number; anything else means the default', () => {
-  assert.equal(parseLimit('5\n'), 5);
-  assert.equal(parseLimit('0'), 0);
-  assert.equal(parseLimit('# off for now\n2'), 2);
-  assert.equal(parseLimit(''), 3);
-  assert.equal(parseLimit('many'), 3);
+test('the limit file: a number for every project, and a line for one project', () => {
+  assert.deepEqual(parseLimits('5\n'), { every: 5, of: {} });
+  assert.deepEqual(parseLimits('# off for now\n0'), { every: 0, of: {} });
+  assert.deepEqual(parseLimits(''), { every: 2, of: {} });
+  assert.deepEqual(parseLimits('many'), { every: 2, of: {} });
+  const limits = parseLimits('2\nhr-ai 4   # more here\nacme/shop: 0\n');
+  assert.equal(limitFor(limits, { repo: 'AltekLLC/hr-ai', name: 'hr-ai' }), 4);
+  assert.equal(limitFor(limits, { repo: 'acme/shop', name: 'shop' }), 0);
+  assert.equal(limitFor(limits, { repo: 'acme/other', name: 'other' }), 2);
+});
+
+test('each project starts up to what is left of its own limit, in the order of the queue', () => {
+  const w = (name, n) => ({ cfg: { name }, issue: { number: n } });
+  const waiting = [w('a', 1), w('a', 2), w('b', 3), w('a', 4), w('c', 5), w('b', 6)];
+  const got = pick(waiting, { a: 2, b: 1, c: 0 }).map(p => `${p.cfg.name}#${p.issue.number}`);
+  assert.deepEqual(got, ['a#1', 'a#2', 'b#3']);
+  assert.deepEqual(pick(waiting, { a: -1, b: 0, c: 0 }), []);
 });
 
 test('runs count against the day they started on, in the local zone', () => {
