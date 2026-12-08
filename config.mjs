@@ -16,8 +16,10 @@ export const CONFIG_FILE = process.env.AGENT_TRACKING_CONFIG || join(HOME, '.con
 const home = p => p.replace(/^~(?=\/|$)/, HOME);
 const count = min => v => (/^\d+$/.test(v) && Number(v) >= min ? Number(v) : undefined);
 const word = v => v || undefined;
+const onOff = v => ({ on: true, off: false })[v];
 // Every setting must be in the file: nothing is taken from a default the user cannot see.
 const SETTINGS = {
+  orca: ['use', 'orca', onOff],
   'brief-model': ['brief', 'model', word],
   'runs-model': ['runs', 'model', word],
   'runs-at-once': ['runs', 'atOnce', count(1)],
@@ -29,7 +31,7 @@ const SETTINGS = {
 // `problems` lists what is wrong with the file, in words for the user; a file with
 // problems is not used.
 export function parseConfig(text) {
-  const config = { brief: {}, runs: {}, projects: [], problems: [] };
+  const config = { use: {}, brief: {}, runs: {}, projects: [], problems: [] };
   for (const line of text.split('\n').map(l => l.replace(/#.*/, '').trim()).filter(Boolean)) {
     const [key, ...rest] = line.split(/\s+/);
     if (key.includes('/')) {
@@ -65,10 +67,11 @@ export function loadConfig(file = CONFIG_FILE) {
 
 // The settings in words, for whoever wants to see what the timers will do.
 export function describe(config) {
-  const { brief, runs, projects } = config;
+  const { use, brief, runs, projects } = config;
   return [
+    use.orca ? 'orca: on (each run gets a workspace on the board, and finished sessions are left as tabs)' : 'orca: off (plain git worktrees, and a resume command for each session)',
     `brief: model ${brief.model}`,
-    `runs: model ${runs.model}, ${runs.atOnce} at once, ${runs.hours} hours each at most, permission mode ${runs.permissionMode}, worktrees in ${runs.worktrees.replace(HOME, '~')}`,
+    `runs: model ${runs.model}, ${runs.atOnce} at once, ${runs.hours} hours each at most, permission mode ${runs.permissionMode}${use.orca ? '' : `, worktrees in ${runs.worktrees.replace(HOME, '~')}`}`,
     `projects, first goes first: ${projects.map(p => `${p.name} (${p.runs} a day)`).join(', ') || 'none'}`,
   ];
 }

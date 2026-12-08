@@ -43,7 +43,7 @@ The timer runs `brief/brief.mjs --send` on workdays, so Monday's brief covers th
 1. **Is there anything to say?** It takes part when something happened since its last brief (issues, PRs, commits), when a recheck or verify date came due since then, or on Monday when anything is overdue. A quiet repo costs nothing and sends nothing, so a side project that sat for a week stays silent until a date comes due.
 2. **Material.** A script gathers the issues that moved, are due or are in progress with their comments, one line for every other open issue, the PRs and commits since the last brief, the unattended runs that ended since then, the facts from labels and dates (so nothing due is skipped), and the last three briefs (so it does not repeat itself).
 3. **A Claude session** in the repo's checkout (`claude -p`, auto mode, the user's own settings, the model the settings file names) runs the due checks first: it measures each due `verify` and removes the label or reopens the issue, looks into each due recheck and comments what it found. Then it writes the brief, a few short lines from an observer: what changed that matters, what waits on the user, what ran on its own overnight, the check results, and anything that has looked off long enough to be worth a look. It asks no questions and offers no work. It never edits the checkout. The prompt is `brief/prompt.md`.
-4. **One Telegram message**, every repo's section in it (split between lines into more messages when it is over Telegram's limit), each ending with `cd <checkout> && claude --resume <id>`. Run that to dig into something: the session still has everything it read.
+4. **One Telegram message**, every repo's section in it (split between lines into more messages when it is over Telegram's limit), each ending with where to carry on with its session, which still has everything it read: with `orca on`, a tab named `Brief <date>` in the project's main workspace in Orca (it replaces the day before's); otherwise `cd <checkout> && claude --resume <id>`. A brief that is only printed leaves no tab, and when Orca cannot take the tab the command is there instead: the brief goes out either way.
 
 State, saved only once Telegram took the brief, so a brief does not repeat the last ones: `~/.local/state/agent-tracking/brief/<repo>/` holds `last-run` and `briefs/<date>.txt`. Deleting a repo's `last-run` makes its next brief cover the last 24 hours.
 
@@ -68,12 +68,13 @@ Everything the brief and the unattended runs decide with is in `~/.config/agent-
 
 | Line | What it sets |
 |---|---|
+| `orca on` | `on`: the runs work in Orca workspaces and finished sessions are left as tabs there ([Orca](#orca)). `off`: plain git worktrees and resume commands |
 | `brief-model fable` | the model of the brief's sessions |
 | `runs-model opus` | the model of each unattended run |
 | `runs-at-once 3` | how many runs go at the same time |
 | `runs-hours 2` | a run is stopped after this many hours |
 | `runs-permission-mode auto` | the Claude Code permission mode of a run |
-| `runs-worktrees ~/…` | where the runs' worktrees go |
+| `runs-worktrees ~/…` | where the runs' worktrees go when `orca` is `off` |
 | `owner/name 2 [checkout] [title]` | a project and its runs a day (0: none; the brief still covers it). **The order of these lines is the projects' priority.** Checkout defaults to `~/projects/<name>` |
 
 The file is read at each start, so an edit applies from the next one. A file with a missing setting, a misspelt one or a project without its number is not used at all: the brief or the runs fail and say which line, and the failure alert goes out. To check an edit:
@@ -84,19 +85,32 @@ node ~/projects/agent-tracking/dispatch/dispatch.mjs
 
 It prints the settings in use, the runs of the last 24 hours with their model, cost and time, how many each project started today, and the queue with what would start now. It runs nothing. The two start times are not in the file: they are the timers' (`scheduler/*.timer`).
 
+## Orca
+
+[Orca](https://github.com/stablyai/orca) is an app for running agent sessions in worktrees, with a board of them. A maintainer who starts their own sessions there would otherwise have two places to look: the board, and whatever the timers started. With `orca on`:
+
+- **Each unattended run is a session in Orca.** It gets a workspace named `auto-<issue>` in the project, linked to its issue (`orca worktree create`), and Claude runs in a tab of it, where the user can watch it work and type into it. It is started with the model and permission mode of the settings file, whatever Orca's own defaults for a new agent are.
+- **How the script knows a run ended.** A session in a tab never exits, and Orca's idle signal can fire while it is still working. So the script reads the transcript Claude Code keeps of the session: the run is over when the session's last message closes its turn with the `RESULT:` line, or is Claude Code reporting a failed request (a usage limit, say). A session that closed its turn without that line and stayed quiet for ten minutes is taken as ended without saying how. One still working after `runs-hours` is stopped, and reopened in a tab for the user.
+- **What is left on the board.** The session stays in its tab. The workspace is marked unread, with how the run ended as its comment, and moved: in review for a pull request, completed for a close, left in progress for a stop or a failure.
+- **No cost figure.** The cost of a session comes only from `claude -p`, so a run in Orca is reported with its model and its minutes.
+- **The brief's sessions** run under the script (`claude -p`, their text is the message) and then become tabs in each project's main workspace, as [above](#the-morning-brief).
+- **A workspace is removed**, tabs and local branch included, on the first night after its issue is closed.
+
+What it needs: Orca's command line on the devbox, and Orca's server running there. The server is started by the Orca app when it connects, and keeps running after the app closes, but after a reboot it is down until the app connects again. **When it is down, no unattended run starts**, and the failure alert says so: there is no second way of running, so that everything that ran is on the board. The repo's own Orca setup hook (`orca.yaml`) is not run for these workspaces: a run sets up what it needs itself.
+
 ## The unattended runs
 
 The timer runs `dispatch/dispatch.mjs --run` at 02:00 Kyiv on workdays, early enough to be over before the brief.
 
 1. **The queue.** From every project in the settings file: the open issues labelled `gate:auto` that are not `now` or `blocked`. The projects go in the order of the file, so the first project's runs start first and the last one loses when usage runs out; within a project, by priority and then oldest first. An issue that already had a run is not started again.
 2. **The limit.** Each project's line in the settings file says how many runs it may start in a day; 0 is none. A run counts on the day it started.
-3. **A run.** Each issue gets a worktree in `~/.local/share/agent-tracking/worktrees/<repo>/<issue>`, on a branch `auto/<issue>` cut from the default branch, and a Claude session in it (`claude -p`, the user's own settings). The model, the permission mode, how many run at once and for how long are the settings file's (to begin with: `opus`, auto mode, three at a time, two hours at most). The session is told what `dispatch/prompt.md` says: check the issue against today's code first; do the work up to a pull request; never merge, never deploy, change nothing in production; and stop when the issue turns out to need the user. It keeps the tracker as any session does: it opens issues for what it finds, with a gate when it knows the work, and comments on, relabels and closes others.
+3. **A run.** Each issue gets a worktree cut from the default branch: with `orca on` an Orca workspace named `auto-<issue>` ([Orca](#orca)), otherwise `~/.local/share/agent-tracking/worktrees/<repo>/<issue>` on a branch `auto/<issue>`. A Claude session runs in it (`claude -p`, the user's own settings). The model, the permission mode, how many run at once and for how long are the settings file's (to begin with: `opus`, auto mode, three at a time, two hours at most). The session is told what `dispatch/prompt.md` says: check the issue against today's code first; do the work up to a pull request; never merge, never deploy, change nothing in production; and stop when the issue turns out to need the user. It keeps the tracker as any session does: it opens issues for what it finds, with a gate when it knows the work, and comments on, relabels and closes others.
 4. **How a run ends.**
    - **A pull request** with `Fixes #N`, waiting for the user. The issue stays `now` until the merge closes it.
    - **A stop:** the issue needs the user after all. The session comments what it found and what it needs, and sets `gate:manual`.
    - **A close:** the issue was already fixed or no longer applies, with the evidence in a comment.
    - **A failure** (a timeout, `claude` logged out, a usage limit): the script sets the issue to `gate:manual` with a comment, starts nothing more that night, and the service fails, which sends a Telegram alert.
-5. **The report.** Each run is recorded in `~/.local/state/agent-tracking/dispatch/<repo>/runs.jsonl`, and the morning brief lists the ones that ended since the last brief. A stopped or failed run comes with `cd <worktree> && claude --resume <id>`.
+5. **The report.** Each run is recorded in `~/.local/state/agent-tracking/dispatch/<repo>/runs.jsonl`, and the morning brief lists the ones that ended since the last brief. A stopped or failed run comes with where to go on with it: its workspace in Orca, or `cd <worktree> && claude --resume <id>`.
 
 Worktrees are removed once their issue is closed. Until then the worktree is also what marks the issue as already run.
 

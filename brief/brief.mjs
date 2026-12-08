@@ -1,6 +1,7 @@
 // Morning brief: an agent session per active repo reads the issues' stories and
-// writes what matters today; the sections go out as one Telegram message, each
-// with the session id, so the user can `claude --resume` it and carry on. The
+// writes what matters today; the sections go out as one Telegram message. Each
+// session is left as a tab in Orca for the user to carry on with (`orca on` in the
+// settings file), or else the section ends with the command that resumes it. The
 // session runs the due verify and recheck checks itself, in auto mode.
 // Runs on the devbox from the timer (HOW-IT-WORKS.md), not in GitHub Actions.
 //
@@ -24,6 +25,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../config.mjs';
 import { labelsOf, localDate, parseVerify, parseWaiting, summarize } from '../digest/digest.mjs';
+import { closeSession, openSession } from '../orca.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOME = homedir();
@@ -56,7 +58,10 @@ export function runLine(r) {
     closed: `closed the issue: ${r.detail}`,
     failed: `FAILED: ${r.detail}`,
   }[r.outcome] ?? `ended without saying how; its last words: ${r.detail}`;
-  const resume = r.outcome === 'pr' || r.outcome === 'closed' ? '' : ` Resume: \`cd ${r.worktree.replace(HOME, '~')} && claude --resume ${r.sessionId}\``;
+  // Where to go on with a run that did not end in a pull request: its workspace in Orca, or the command.
+  const resume = r.outcome === 'pr' || r.outcome === 'closed' ? ''
+    : r.orca ? ` Go on with it in Orca: workspace \`${r.orca}\`.`
+      : ` Resume: \`cd ${r.worktree.replace(HOME, '~')} && claude --resume ${r.sessionId}\``;
   // What it ran on and what it took, so the cost of the runs is never a surprise.
   const took = [r.model, r.cost ? `$${r.cost.toFixed(2)}` : '', r.ended ? `${Math.round((Date.parse(r.ended) - Date.parse(r.started)) / 60000)} min` : ''].filter(Boolean).join(', ');
   return `- #${r.issue} ${r.title}: ${how}.${took ? ` (${took})` : ''}${resume}`;
@@ -144,7 +149,9 @@ export function toTelegram(sections) {
     .replace(/^[ \t]*[-*] /gm, '• ');
   return sections.map(s => {
     const body = md(esc(s.text)).replace(/(^|[\s([])#(\d+)\b/g, (_, pre, n) => `${pre}<a href="https://github.com/${s.repo}/issues/${n}">#${n}</a>`);
-    const resume = s.sessionId ? `\n<code>cd ${esc(s.checkout.replace(HOME, '~'))} &amp;&amp; claude --resume ${s.sessionId}</code>` : '';
+    // Where to go on with the session: its tab in Orca when it was left there, else the command.
+    const resume = s.orcaTab ? `\nGo on in Orca: ${esc(s.name)} › ${esc(s.orcaTab)}`
+      : s.sessionId ? `\n<code>cd ${esc(s.checkout.replace(HOME, '~'))} &amp;&amp; claude --resume ${s.sessionId}</code>` : '';
     return `<b>${esc(s.title)}</b>\n${body}${resume}`;
   }).join('\n\n');
 }
@@ -256,6 +263,22 @@ function stateFor(name) {
   };
 }
 
+// The brief's session as a tab in the project's main workspace in Orca, in place of
+// yesterday's. Returns the tab's title, or nothing when Orca could not take it: the
+// brief then carries the resume command as before, because it must go out either way.
+function leaveInOrca(cfg, sessionId, model, day) {
+  const file = join(STATE, cfg.name, 'tab');
+  try { if (existsSync(file)) closeSession(readFileSync(file, 'utf8').trim()); } catch { /* the user closed it already */ }
+  try {
+    const title = `Brief ${day}`;
+    writeFileSync(file, openSession({ path: cfg.checkout, title, sessionId, flags: ['--model', model] }));
+    return title;
+  } catch (e) {
+    console.error(`${cfg.name}: could not leave the session in Orca: ${clip(e.message, 200)}`);
+    return undefined;
+  }
+}
+
 function runAgent(cfg, prompt, model) {
   // So `git log origin/HEAD` in the session sees what was merged overnight.
   spawnSync('git', ['fetch', '-q', 'origin'], { cwd: cfg.checkout, timeout: 60 * 1000 });
@@ -345,7 +368,9 @@ async function main() {
       const a = runAgent(cfg, prompt, config.brief.model);
       console.error(`${cfg.name}: ${config.brief.model}, ${a.turns} turns, $${a.cost?.toFixed(2)}`);
       if (a.text === 'NOTHING') { saves.push(() => state.save(now, '(nothing worth saying)')); continue; }
-      sections.push({ ...cfg, ...a });
+      // Only for a brief that is sent: a printed one is a trial, and would leave a tab a time.
+      const orcaTab = send && config.use.orca ? leaveInOrca(cfg, a.sessionId, config.brief.model, localDate(now, TZ)) : undefined;
+      sections.push({ ...cfg, ...a, orcaTab });
       saves.push(() => state.save(now, a.text));
     } catch (e) {
       // Never silent: the label facts go out instead.

@@ -3,6 +3,13 @@
 # To check an edit, print the settings in use and what would start (it runs nothing):
 #   node ~/projects/agent-tracking/dispatch/dispatch.mjs
 
+# --- Orca
+# on:  each unattended run gets an Orca workspace linked to its issue, and every
+#      finished session (a run's or the brief's) is left as a tab you can type into.
+#      The runs need Orca's server up on this machine; when it is down nothing starts.
+# off: plain git worktrees under runs-worktrees, and a resume command for each session.
+orca                   on
+
 # --- Morning brief
 brief-model            fable   # the model its sessions use (a name `claude --model` takes)
 
@@ -11,7 +18,7 @@ runs-model             opus    # the model each run uses
 runs-at-once           3       # how many run at the same time
 runs-hours             2       # a run is stopped after this many hours
 runs-permission-mode   auto    # the Claude Code permission mode of a run
-runs-worktrees         ~/.local/share/agent-tracking/worktrees   # one folder per issue, under the project's name
+runs-worktrees         ~/.local/share/agent-tracking/worktrees   # with orca off: one folder per issue, under the project's name
 
 # --- Projects, highest priority first
 # The first project's runs start first, so when usage runs out the last one loses.

@@ -26,7 +26,9 @@ NODE="$HOME/.local/share/fnm/aliases/default/bin/node"
 CLAUDE="$(command -v claude || true)"
 [[ -x "$NODE" ]] || { echo "node not found" >&2; exit 1; }
 [[ -n "$CLAUDE" ]] || { echo "claude not found on PATH" >&2; exit 1; }
-RUN_PATH="$(dirname "$NODE"):$(dirname "$CLAUDE"):/usr/local/bin:/usr/bin:/bin"
+# Orca's command line, for `orca on` in the settings file.
+ORCA="$(command -v orca || true)"
+RUN_PATH="$(dirname "$NODE"):$(dirname "$CLAUDE")${ORCA:+:$(dirname "$ORCA")}:/usr/local/bin:/usr/bin:/bin"
 
 mkdir -p "$UNITS" "$(dirname "$CONFIG")"
 if systemctl --user list-unit-files agent-tracking-digest.timer --no-legend 2>/dev/null | grep -q .; then
@@ -49,6 +51,7 @@ if [[ ! -e "$CONFIG" ]]; then
     echo "created $CONFIG: add a line per project to it (owner/name and its runs a day)"
   fi
 fi
+[[ -n "$ORCA" ]] || ! grep -qE '^orca[[:space:]]+on' "$CONFIG" || echo "warning: the settings file says 'orca on', but orca is not on PATH: set it to off, or install Orca's command line and run this again"
 [[ -r "$CONF/telegram.env" ]] || echo "warning: no $CONF/telegram.env, so the brief cannot be sent and a failure sends no alert"
 
 [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" == yes ]] ||
