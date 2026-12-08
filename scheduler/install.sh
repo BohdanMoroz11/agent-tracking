@@ -8,16 +8,16 @@
 # Needs: systemd with user lingering on (`loginctl enable-linger $USER`), so the
 # timer runs without a login session; node and claude installed for this user;
 # ~/.config/agent-tracking/telegram.env (TELEGRAM_BOT_TOKEN=…, TELEGRAM_CHAT_ID=…).
-# Creates ~/.config/agent-tracking/repos if missing; add a repo to it when a
-# project joins (RUNBOOK.md). Creates ~/.config/agent-tracking/dispatch-limit
-# (how many unattended runs a day for each project; 0 turns them off) if missing. Removes the old
+# Creates the settings file ~/.config/agent-tracking/config from config.example if
+# missing: the models, the limits of the unattended runs and the projects in
+# priority order. Add a project to it when one joins (RUNBOOK.md). Removes the old
 # digest timer, which the brief replaced.
 set -euo pipefail
 
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UNITS="$HOME/.config/systemd/user"
 CONF="$HOME/.config/agent-tracking"
-REPOS="${AGENT_TRACKING_REPOS:-$CONF/repos}"
+CONFIG="${AGENT_TRACKING_CONFIG:-$CONF/config}"
 
 # A stable node: fnm's per-shell path disappears with the shell, so prefer its
 # default alias, else the resolved binary.
@@ -28,7 +28,7 @@ CLAUDE="$(command -v claude || true)"
 [[ -n "$CLAUDE" ]] || { echo "claude not found on PATH" >&2; exit 1; }
 RUN_PATH="$(dirname "$NODE"):$(dirname "$CLAUDE"):/usr/local/bin:/usr/bin:/bin"
 
-mkdir -p "$UNITS" "$(dirname "$REPOS")"
+mkdir -p "$UNITS" "$(dirname "$CONFIG")"
 if systemctl --user list-unit-files agent-tracking-digest.timer --no-legend 2>/dev/null | grep -q .; then
   systemctl --user disable --now agent-tracking-digest.timer || true
   rm -f "$UNITS"/agent-tracking-digest{.timer,.service,-failed.service}
@@ -38,17 +38,16 @@ for unit in agent-tracking-{brief,dispatch}{,-failed}.service; do
   sed -e "s#%KIT%#$KIT#g" -e "s#%NODE%#$NODE#g" -e "s#%PATH%#$RUN_PATH#g" "$KIT/scheduler/$unit" > "$UNITS/$unit"
 done
 cp "$KIT"/scheduler/agent-tracking-{brief,dispatch}.timer "$UNITS/"
-if [[ ! -e "$REPOS" ]]; then
-  printf '# Repos the morning brief covers: owner/name [checkout] [title], one per line.\n' > "$REPOS"
-  echo "created $REPOS — add owner/name lines to it"
-fi
-if [[ ! -e "$CONF/dispatch-limit" ]]; then
-  cat > "$CONF/dispatch-limit" <<'EOF2'
-# Unattended runs a day, for each project. 0 turns them off.
-# For one project, add a line with its name and a number: myapp 4
-2
-EOF2
-  echo "created $CONF/dispatch-limit: up to 2 unattended runs a day for each project (0 turns them off)"
+if [[ ! -e "$CONFIG" ]]; then
+  cp "$KIT/scheduler/config.example" "$CONFIG"
+  if [[ -e "$CONF/repos" ]]; then
+    # An install from before the settings file: its repos list becomes the projects, 2 runs a day each.
+    sed -e 's/#.*//' -e '/^[[:space:]]*$/d' -e 's/^[[:space:]]*\([^[:space:]]*\)/\1 2/' "$CONF/repos" >> "$CONFIG"
+    rm -f "$CONF/repos" "$CONF/dispatch-limit"
+    echo "created $CONFIG from the old repos list (now removed): check the order of the projects, the first goes first"
+  else
+    echo "created $CONFIG: add a line per project to it (owner/name and its runs a day)"
+  fi
 fi
 [[ -r "$CONF/telegram.env" ]] || echo "warning: no $CONF/telegram.env, so the brief cannot be sent and a failure sends no alert"
 

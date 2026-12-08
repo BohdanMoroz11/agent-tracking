@@ -23,7 +23,7 @@ You only do this the first time.
 4. **The timers** on the devbox, both on workdays: the unattended runs at 02:00 Kyiv ([how they work](HOW-IT-WORKS.md#the-unattended-runs)) and the morning brief at 08:00 ([how it works](HOW-IT-WORKS.md#the-morning-brief)):
    1. `claude` installed and logged in, with the same settings you work with (it runs in auto mode and reads production the way your sessions do), and `gh` logged in.
    2. `~/.config/agent-tracking/telegram.env`, mode 600, with `TELEGRAM_BOT_TOKEN=…` and `TELEGRAM_CHAT_ID=…`. The brief and the failure alert are sent with it.
-   3. `~/projects/agent-tracking/scheduler/install.sh`. It installs the two systemd user timers, and creates `~/.config/agent-tracking/repos`, the list of repos they cover, and `~/.config/agent-tracking/dispatch-limit`, the number of unattended runs a day for each project (2; put 0 there to turn them off, or add a line `name number` for one project). Then test it **through systemd**, as the script prints. A run from your own shell can pass while the timer fails, as [HOW-IT-WORKS](HOW-IT-WORKS.md#the-morning-brief) explains.
+   3. `~/projects/agent-tracking/scheduler/install.sh`. It installs the two systemd user timers, and creates the settings file `~/.config/agent-tracking/config` ([what is in it](HOW-IT-WORKS.md#the-settings-file)): the models, the limits of the unattended runs, and the projects in priority order. Then test it **through systemd**, as the script prints. A run from your own shell can pass while the timer fails, as [HOW-IT-WORKS](HOW-IT-WORKS.md#the-morning-brief) explains.
 
 ## Per project
 
@@ -102,10 +102,10 @@ From now on, every issue change syncs on its own. New Jira issues are assigned t
 
 ### 5. Morning brief and unattended runs
 
-Have a checkout of the repo on the devbox (the brief's session runs in it, and the unattended runs cut their worktrees from it), then add it to the list:
+Have a checkout of the repo on the devbox (the brief's session runs in it, and the unattended runs cut their worktrees from it), then add it to the settings file. Its place among the projects is its priority, so put the line where it belongs if not last:
 
 ```bash
-echo "$REPO" >> ~/.config/agent-tracking/repos      # or: owner/name ~/path/to/checkout Title
+echo "$REPO 2" >> ~/.config/agent-tracking/config      # runs a day; or: owner/name 2 ~/path/to/checkout Title
 node ~/projects/agent-tracking/brief/brief.mjs --repo $REPO --force     # one brief now, printed, not sent
 ```
 
@@ -115,7 +115,7 @@ The printed run already does the due checks, so it may comment on issues. From n
 
 - The PR from step 2 is merged.
 - `discover` says `ready`, the backfill has run, and a test issue edit shows up in Jira within a minute.
-- The repo is in `~/.config/agent-tracking/repos`, and a printed brief for it reads right.
+- The repo is in `~/.config/agent-tracking/config`, and a printed brief for it reads right.
 - The repo's docs no longer hold any status.
 
 ## Turning on gates in a project that is already installed

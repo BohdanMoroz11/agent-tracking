@@ -33,7 +33,7 @@ The rest are issues that sit: found by an agent along the way, filed by an audit
 - **Agents set it,** when they know the work, and they make the issue's body true first, because an unattended run has only the issue to go on. A maintainer who sorts issues into gates is doing the in gate again.
 - **It moves.** An investigation is usually `gate:auto`, and what it finds may not be: a run that hits a real decision stops, writes down what it found and what it needs, and sets `gate:manual`. A session that answered the open question sets `gate:auto`. While an issue is `now` its gate is left alone, and whoever lets go of it sets the gate for what is left.
 
-**The unattended runs** are the in gate skipped. At 02:00 Kyiv on workdays a timer takes the `gate:auto` issues that are not `now` or `blocked`, by priority and then age, up to a daily limit for each project (2 to begin with, a number in a file), and gives each a fresh worktree and a Claude session. The session checks the issue against today's code first, then works it up to a pull request. It never merges, never deploys, and treats production as read only. The morning brief lists what ran: the pull requests waiting for a merge, and the runs that stopped, each with the command that resumes its session.
+**The unattended runs** are the in gate skipped. At 02:00 Kyiv on workdays a timer takes the `gate:auto` issues that are not `now` or `blocked`, project by project in the order the maintainer gave them, then by priority and age, up to a daily limit for each project, and gives each a fresh worktree and a Claude session. The model, the limits and the order of the projects are in one settings file, `~/.config/agent-tracking/config`. The session checks the issue against today's code first, then works it up to a pull request. It never merges, never deploys, and treats production as read only. The morning brief lists what ran, with the model, cost and time of each run: the pull requests waiting for a merge, and the runs that stopped, each with the command that resumes its session.
 
 ### Not built yet
 
@@ -47,7 +47,8 @@ The rest are issues that sit: found by an agent along the way, filed by an audit
 | `brief/` | The morning brief: gathers each repo's material, runs a Claude session on it, sends one Telegram message (`prompt.md` is what the session is told) |
 | `dispatch/` | The unattended runs: picks the `gate:auto` issues, gives each a worktree and a session (`prompt.md` is what the session is told) |
 | `digest/` | The label-and-date summary the brief uses for its facts and as its fallback; `--print` locally for a quick overview |
-| `scheduler/` | The devbox timers, both on workdays: the unattended runs at 02:00 Kyiv and the brief at 08:00 (`install.sh`) |
+| `scheduler/` | The devbox timers, both on workdays: the unattended runs at 02:00 Kyiv and the brief at 08:00 (`install.sh`), and `config.example`, the settings file they read |
+| `config.mjs` | Reads the settings file: the models, the limits of the runs, the projects in priority order |
 | `templates/workflows/` | The workflows `install.mjs` copies into a project: Jira sync, cleanup on close, and a non-blocking PR issue-link check |
 | `templates/agents-block.md` | The shared rules, kept between markers in each project's `AGENTS.md` |
 | `templates/agents-project.md` | Stub for the project's own section: Jira key, priority wording, extra labels |

@@ -29,8 +29,8 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
 | Rules for agents | each repo's `AGENTS.md`, between the `agent-tracking` markers, plus its own "Work tracking in this repo" section | read by every agent at session start | nothing |
 | Jira mirror | `jira-sync/` here; `.github/workflows/tracking-jira-sync.yml` in each repo | every issue event (opened, edited, labeled, closed…), or by hand for `discover` / `backfill` | secrets `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`; variable `JIRA_PROJECT_KEY` (unset = off) |
 | Cleanup on close | `.github/workflows/tracking-on-close.yml` in each repo | an issue closing | nothing |
-| Morning brief | `brief/` here, run on the devbox | the devbox timer, 08:00 Kyiv, Monday to Friday | `claude` logged in; `~/.config/agent-tracking/repos`; `~/.config/agent-tracking/telegram.env`; a checkout of each repo |
-| Unattended runs | `dispatch/` here, run on the devbox | the devbox timer, 02:00 Kyiv, Monday to Friday | the same as the brief, plus `~/.config/agent-tracking/dispatch-limit` |
+| Morning brief | `brief/` here, run on the devbox | the devbox timer, 08:00 Kyiv, Monday to Friday | `claude` logged in; the settings file `~/.config/agent-tracking/config`; `~/.config/agent-tracking/telegram.env`; a checkout of each repo |
+| Unattended runs | `dispatch/` here, run on the devbox | the devbox timer, 02:00 Kyiv, Monday to Friday | the same as the brief |
 | PR ↔ issue check | `.github/workflows/tracking-issue-link.yml` in each repo | every PR | nothing; it only warns, never fails |
 | Labels | `labels.tsv` here, plus each repo's `.github/tracking-labels.tsv` | `labels.sh`, by hand | `gh` |
 
@@ -38,11 +38,11 @@ The Jira sync runs from the moving `v1` tag of this repo, so a fix to it reaches
 
 ## The morning brief
 
-The timer runs `brief/brief.mjs --send` on workdays, so Monday's brief covers the weekend. For each repo in `~/.config/agent-tracking/repos` (`owner/name [checkout] [title]`, checkout defaulting to `~/projects/<name>`):
+The timer runs `brief/brief.mjs --send` on workdays, so Monday's brief covers the weekend. For each project in the settings file (`~/.config/agent-tracking/config`, see [The settings file](#the-settings-file)):
 
 1. **Is there anything to say?** It takes part when something happened since its last brief (issues, PRs, commits), when a recheck or verify date came due since then, or on Monday when anything is overdue. A quiet repo costs nothing and sends nothing, so a side project that sat for a week stays silent until a date comes due.
 2. **Material.** A script gathers the issues that moved, are due or are in progress with their comments, one line for every other open issue, the PRs and commits since the last brief, the unattended runs that ended since then, the facts from labels and dates (so nothing due is skipped), and the last three briefs (so it does not repeat itself).
-3. **A Claude session** in the repo's checkout (`claude -p`, auto mode, the user's own settings) runs the due checks first: it measures each due `verify` and removes the label or reopens the issue, looks into each due recheck and comments what it found. Then it writes the brief, a few short lines from an observer: what changed that matters, what waits on the user, what ran on its own overnight, the check results, and anything that has looked off long enough to be worth a look. It asks no questions and offers no work. It never edits the checkout. The prompt is `brief/prompt.md`.
+3. **A Claude session** in the repo's checkout (`claude -p`, auto mode, the user's own settings, the model the settings file names) runs the due checks first: it measures each due `verify` and removes the label or reopens the issue, looks into each due recheck and comments what it found. Then it writes the brief, a few short lines from an observer: what changed that matters, what waits on the user, what ran on its own overnight, the check results, and anything that has looked off long enough to be worth a look. It asks no questions and offers no work. It never edits the checkout. The prompt is `brief/prompt.md`.
 4. **One Telegram message**, every repo's section in it (split between lines into more messages when it is over Telegram's limit), each ending with `cd <checkout> && claude --resume <id>`. Run that to dig into something: the session still has everything it read.
 
 State, saved only once Telegram took the brief, so a brief does not repeat the last ones: `~/.local/state/agent-tracking/brief/<repo>/` holds `last-run` and `briefs/<date>.txt`. Deleting a repo's `last-run` makes its next brief cover the last 24 hours.
@@ -62,13 +62,35 @@ journalctl --user -u agent-tracking-brief.service -n 20 -o cat
 
 To see a brief without sending it: `node brief/brief.mjs [--repo name] [--force]`. That still runs the checks, which comment on issues. `--dry` only writes each repo's prompt to its state directory.
 
+## The settings file
+
+Everything the brief and the unattended runs decide with is in `~/.config/agent-tracking/config`, and nothing is taken from a default that is not written there. `scheduler/config.example` is the file with each line explained:
+
+| Line | What it sets |
+|---|---|
+| `brief-model fable` | the model of the brief's sessions |
+| `runs-model opus` | the model of each unattended run |
+| `runs-at-once 3` | how many runs go at the same time |
+| `runs-hours 2` | a run is stopped after this many hours |
+| `runs-permission-mode auto` | the Claude Code permission mode of a run |
+| `runs-worktrees ~/…` | where the runs' worktrees go |
+| `owner/name 2 [checkout] [title]` | a project and its runs a day (0: none; the brief still covers it). **The order of these lines is the projects' priority.** Checkout defaults to `~/projects/<name>` |
+
+The file is read at each start, so an edit applies from the next one. A file with a missing setting, a misspelt one or a project without its number is not used at all: the brief or the runs fail and say which line, and the failure alert goes out. To check an edit:
+
+```bash
+node ~/projects/agent-tracking/dispatch/dispatch.mjs
+```
+
+It prints the settings in use, the runs of the last 24 hours with their model, cost and time, how many each project started today, and the queue with what would start now. It runs nothing. The two start times are not in the file: they are the timers' (`scheduler/*.timer`).
+
 ## The unattended runs
 
 The timer runs `dispatch/dispatch.mjs --run` at 02:00 Kyiv on workdays, early enough to be over before the brief.
 
-1. **The queue.** From every repo in `~/.config/agent-tracking/repos`: the open issues labelled `gate:auto` that are not `now` or `blocked`, by priority and then oldest first, across the repos together. An issue that already had a run is not started again.
-2. **The limit.** `~/.config/agent-tracking/dispatch-limit` says how many runs a project may start in a day. A number on its own line is for every project: it starts at 2, and 0 turns the runs off. A line `name number` (`myapp 4`) is for that project alone. A run counts on the day it started, so a change to the file applies from the next start. `node dispatch/dispatch.mjs` prints the limits in use and what would start, and runs nothing.
-3. **A run.** Each issue gets a worktree in `~/.local/share/agent-tracking/worktrees/<repo>/<issue>`, on a branch `auto/<issue>` cut from the default branch, and a Claude session in it (`claude -p`, auto mode, the user's own settings), three at a time, two hours at most. The session is told what `dispatch/prompt.md` says: check the issue against today's code first; do the work up to a pull request; never merge, never deploy, change nothing in production; and stop when the issue turns out to need the user. It keeps the tracker as any session does: it opens issues for what it finds, with a gate when it knows the work, and comments on, relabels and closes others.
+1. **The queue.** From every project in the settings file: the open issues labelled `gate:auto` that are not `now` or `blocked`. The projects go in the order of the file, so the first project's runs start first and the last one loses when usage runs out; within a project, by priority and then oldest first. An issue that already had a run is not started again.
+2. **The limit.** Each project's line in the settings file says how many runs it may start in a day; 0 is none. A run counts on the day it started.
+3. **A run.** Each issue gets a worktree in `~/.local/share/agent-tracking/worktrees/<repo>/<issue>`, on a branch `auto/<issue>` cut from the default branch, and a Claude session in it (`claude -p`, the user's own settings). The model, the permission mode, how many run at once and for how long are the settings file's (to begin with: `opus`, auto mode, three at a time, two hours at most). The session is told what `dispatch/prompt.md` says: check the issue against today's code first; do the work up to a pull request; never merge, never deploy, change nothing in production; and stop when the issue turns out to need the user. It keeps the tracker as any session does: it opens issues for what it finds, with a gate when it knows the work, and comments on, relabels and closes others.
 4. **How a run ends.**
    - **A pull request** with `Fixes #N`, waiting for the user. The issue stays `now` until the merge closes it.
    - **A stop:** the issue needs the user after all. The session comments what it found and what it needs, and sets `gate:manual`.
@@ -90,7 +112,7 @@ Worktrees are removed once their issue is closed. Until then the worktree is als
    - **`command not found` or `spawnSync claude ENOENT`:** something is not on the unit's `PATH`. Re-run `scheduler/install.sh` after node or claude moved.
    - **`claude failed`:** run the same thing by hand in the repo's checkout (`node brief/brief.mjs --repo name --force`); a logged-out claude or an exhausted plan shows there.
    - **`Telegram sendMessage → 403`:** `TELEGRAM_CHAT_ID` is wrong. The bot's own id, which is the number before the `:` in its token, is not a chat id.
-   - **Nothing for one repo:** it was quiet (the journal says `skipped`), or it isn't in `~/.config/agent-tracking/repos`.
+   - **Nothing for one repo:** it was quiet (the journal says `skipped`), or it isn't in the settings file.
 
 ## When Jira looks wrong
 
@@ -109,4 +131,4 @@ Worktrees are removed once their issue is closed. Until then the worktree is als
 
 ## This installation
 
-Which projects a devbox tracks, their checkouts and Jira keys, is kept out of this public repo, in a gitignored `INSTALLATION.local.md` next to this file. The list the brief reads is `~/.config/agent-tracking/repos`.
+Which projects a devbox tracks, their checkouts and Jira keys, is kept out of this public repo, in a gitignored `INSTALLATION.local.md` next to this file. The list the brief and the runs read is in the settings file, `~/.config/agent-tracking/config`.
