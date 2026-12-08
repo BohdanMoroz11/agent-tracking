@@ -25,6 +25,8 @@ test('unattended runs make a quiet repo speak, and stopped runs carry their resu
   assert.match(runLine({ ...run, outcome: 'stopped', detail: 'pick the retention period' }), /needs the user: pick the retention period\. Resume: `cd \/w\/r\/7 && claude --resume abc`$/);
   assert.match(runLine({ ...run, outcome: 'failed', detail: 'timed out after 2 hours' }), /FAILED: timed out after 2 hours\. Resume: /);
   assert.match(runLine({ ...run, outcome: 'unclear', detail: 'done' }), /ended without saying how/);
+  // A run that worked in Orca is gone on with there, not through a command.
+  assert.match(runLine({ ...run, orca: 'auto-7', outcome: 'stopped', detail: 'pick one' }), /needs the user: pick one\. Go on with it in Orca: workspace `auto-7`\.$/);
   // What a run took is on its line, and the lines end with the total.
   const took = { ...run, outcome: 'pr', detail: 'https://github.com/o/r/pull/9', model: 'opus', cost: 5.538, started: '2026-12-08T00:00:00Z', ended: '2026-12-08T00:12:10Z' };
   assert.match(runLine(took), /waiting for the user's merge\. \(opus, \$5\.54, 12 min\)$/);
@@ -39,6 +41,10 @@ test('telegram: escapes, links issue numbers, and adds the resume line', () => {
   assert.match(html, /\(<a href="https:\/\/github.com\/o\/r\/issues\/7">#7<\/a>\) &amp; Q1/);
   assert.match(html, /<code>cd \/x\/r &amp;&amp; claude --resume abc<\/code>$/);
   assert.doesNotMatch(toTelegram([{ repo: 'o/r', title: 'r', checkout: '/x', text: 'a&#39;b' }]), /href/);
+  // A session left as a tab in Orca is pointed to, and the command is gone.
+  const inOrca = toTelegram([{ repo: 'o/r', name: 'r', title: 'r', checkout: '/x/r', sessionId: 'abc', orcaTab: 'Brief 2026-12-09', text: 'quiet' }]);
+  assert.match(inOrca, /quiet\nGo on in Orca: r › Brief 2026-12-09$/);
+  assert.doesNotMatch(inOrca, /claude --resume/);
 });
 
 test('telegram: bold lead-ins, code and bullets; no link inside code', () => {
