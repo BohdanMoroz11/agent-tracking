@@ -15,7 +15,14 @@ The issue is labelled `gate:auto`: someone judged that it can be done without a 
 
 Stopping there is a good result. A guess built into a pull request is not. But a small choice the user would accept either way is yours: make it and carry on.
 
-**Otherwise do the work, up to a pull request.** Run the checks this repo expects before a PR. Then open it, not as a draft, with `Fixes #{{NUMBER}}`. Its body is for a reader who did not see the task take shape:
+**Otherwise do the work, up to a pull request the user can merge as it is.** Run the checks this repo expects before a PR, merge the default branch into yours if it moved since you started, and open the pull request. Then wait for its checks (`gh pr checks --watch`) and fix what fails. If GitHub reports no checks at all, look for a conflict with the default branch: the checks do not start while there is one. You are done when it merges without conflicts and its checks are green. If you cannot get it there, make it a draft and say in its first line what it waits for.
+
+Its body is for a reader who did not see the task take shape, and it opens with where it leaves the issue, before anything else:
+
+- `Fixes #{{NUMBER}}: completes the issue.`, or
+- `Refs #{{NUMBER}}: covers <what>; left: <what, and whose it is>`, when part of the issue is left, a decision of the user's for instance. That is fine, and the issue stays open. When what is left needs the user, set the issue to `gate:manual` now, with the `gate: auto → manual: <why>` comment.
+
+Then:
 
 - what the issue was, in a line or two;
 - what you changed, and how you checked it;

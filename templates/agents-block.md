@@ -39,7 +39,11 @@ While an issue is `now`, someone is on it, and nobody else changes its gate. The
 
 Before opening one, search the open and closed issues (`gh issue list --search`), and comment on or reopen a match instead of duplicating it. An issue body says what, gives the evidence (numbers, ids, the query, the customer's words) and says when it is done. Reasoning too long for an issue goes in a design doc, linked from the issue.
 
-**While working:** set `now` on the issue you start, replacing any other state. A PR body says `Fixes #N` when it completes the issue and `Refs #N` when it is partial. New facts that change an issue go in a comment on it.
+**While working:** set `now` on the issue you start, replacing any other state. New facts that change an issue go in a comment on it.
+
+**A pull request** says in its first line where it leaves the issue, before anything else: `Fixes #N: completes the issue.` or `Refs #N: covers <what>; left: <what, and whose it is>`. Nobody should have to read to the end to learn that something is left. Leaving the issue open is fine when it says so there.
+
+It is ready for review only when it can be merged as it is: it merges into the default branch without conflicts, and its checks have run and passed. Merge the default branch into yours first if it moved, then wait for the checks and fix what fails. On GitHub the checks do not start while the pull request conflicts, so "no checks reported" means look for a conflict, not that it passed. A pull request that is not there yet is a draft, and its first line says what it waits for.
 
 **Bigger work** stays one issue, with its steps as a checklist in the body, even across several PRs and sessions. Split it into GitHub sub-issues under a parent only when the user asks for that structure (you may suggest it). A parent says when it is done and closes when its sub-issues are closed. To link one: `gh api repos/{owner}/{repo}/issues/<parent>/sub_issues -F sub_issue_id=$(gh api repos/{owner}/{repo}/issues/<child> --jq .id)`.
 
