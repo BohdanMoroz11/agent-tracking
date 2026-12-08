@@ -10,8 +10,8 @@
 //   node brief/brief.mjs --force         # include repos even when nothing happened
 //   node brief/brief.mjs --dry           # write each repo's prompt to its state dir, run no agent
 //
-// Repos come from ~/.config/agent-tracking/repos: `owner/name [checkout] [title]`
-// per line, checkout defaulting to ~/projects/<name>. State (when each repo was
+// The projects and the model come from ~/.config/agent-tracking/config
+// (config.mjs). State (when each repo was
 // last briefed, and past briefs) lives in ~/.local/state/agent-tracking/brief/.
 // A repo takes part when something happened since its last brief, when a recheck
 // or verify date came due since then, or on Monday when anything is overdue. The
@@ -22,35 +22,24 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadConfig } from '../config.mjs';
 import { labelsOf, localDate, parseVerify, parseWaiting, summarize } from '../digest/digest.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOME = homedir();
 const DAY = 24 * 60 * 60 * 1000;
 const TZ = process.env.DIGEST_TZ || 'Europe/Kyiv';
-const CONFIG = process.env.AGENT_TRACKING_REPOS || join(HOME, '.config/agent-tracking/repos');
 const STATE = process.env.AGENT_TRACKING_STATE || join(HOME, '.local/state/agent-tracking/brief');
 // Where the unattended runs (dispatch/) record how each one ended, for the brief to report.
 const RUNS = process.env.AGENT_TRACKING_RUNS || join(HOME, '.local/state/agent-tracking/dispatch');
 const PREVIOUS_BRIEFS = 3;
 const MAX_STORIES = 25;
 // The session runs like the user's own: their settings, in auto mode, so it can
-// read production to run the checks. It never edits the checkout.
+// read production to run the checks. It never edits the checkout. Its model is the
+// settings file's `brief-model`.
 const PERMISSIONS = ['--permission-mode', 'auto', '--disallowedTools', 'Edit', 'Write', 'NotebookEdit'];
 
 // ---------------------------------------------------------------- pure logic
-
-export function parseRepos(text) {
-  return text.split('\n').map(l => l.replace(/#.*/, '').trim()).filter(Boolean).map(l => {
-    const [repo, checkout, ...title] = l.split(/\s+/);
-    const name = repo.split('/')[1];
-    return {
-      repo, name,
-      checkout: (checkout ?? `~/projects/${name}`).replace(/^~(?=\/)/, HOME),
-      title: title.join(' ') || name,
-    };
-  });
-}
 
 export const runsFile = name => join(RUNS, name, 'runs.jsonl');
 export function readRuns(name) {
@@ -68,7 +57,15 @@ export function runLine(r) {
     failed: `FAILED: ${r.detail}`,
   }[r.outcome] ?? `ended without saying how; its last words: ${r.detail}`;
   const resume = r.outcome === 'pr' || r.outcome === 'closed' ? '' : ` Resume: \`cd ${r.worktree.replace(HOME, '~')} && claude --resume ${r.sessionId}\``;
-  return `- #${r.issue} ${r.title}: ${how}.${resume}`;
+  // What it ran on and what it took, so the cost of the runs is never a surprise.
+  const took = [r.model, r.cost ? `$${r.cost.toFixed(2)}` : '', r.ended ? `${Math.round((Date.parse(r.ended) - Date.parse(r.started)) / 60000)} min` : ''].filter(Boolean).join(', ');
+  return `- #${r.issue} ${r.title}: ${how}.${took ? ` (${took})` : ''}${resume}`;
+}
+
+// The runs' lines and what they cost together.
+export function runLines(runs) {
+  const cost = runs.reduce((n, r) => n + (r.cost ?? 0), 0);
+  return [...runs.map(runLine), `Together: ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}${cost ? `, $${cost.toFixed(2)}` : ''}.`];
 }
 
 const clip = (s, n) => (s && s.length > n ? `${s.slice(0, n)}…` : s ?? '');
@@ -116,7 +113,7 @@ export function material({ now, since, open, closedSince, verify, comments, pull
   fact('Label problems', facts.labelProblems, i => `- #${i.number} ${i.problem}`);
   out.push(`Open: ${open.length}. Closed since the last brief: ${closedSince.length}.`, '');
 
-  if (runs.length) out.push('## Unattended runs since the last brief (`gate:auto` issues started with nobody watching)', ...runs.map(runLine), '');
+  if (runs.length) out.push('## Unattended runs since the last brief (`gate:auto` issues started with nobody watching)', ...runLines(runs), '');
 
   out.push('## Issue stories (issues that moved since the last brief, are due, or are in progress)');
   for (const i of [...open, ...closedSince, ...verify]) if (storied.has(i.number)) { out.push(story(i), ''); storied.delete(i.number); }
@@ -259,12 +256,12 @@ function stateFor(name) {
   };
 }
 
-function runAgent(cfg, prompt) {
+function runAgent(cfg, prompt, model) {
   // So `git log origin/HEAD` in the session sees what was merged overnight.
   spawnSync('git', ['fetch', '-q', 'origin'], { cwd: cfg.checkout, timeout: 60 * 1000 });
   const sessionId = randomUUID();
   const r = spawnSync('claude', [
-    '-p', '--session-id', sessionId, '--output-format', 'json',
+    '-p', '--session-id', sessionId, '--output-format', 'json', '--model', model,
     ...PERMISSIONS,
   ], { cwd: cfg.checkout, input: prompt, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 60 * 60 * 1000 });
   let out;
@@ -305,7 +302,8 @@ async function main() {
   const now = new Date();
   const token = githubToken();
   const template = readFileSync(join(HERE, 'prompt.md'), 'utf8');
-  const repos = parseRepos(readFileSync(CONFIG, 'utf8')).filter(r => !only.length || only.includes(r.name) || only.includes(r.repo));
+  const config = loadConfig();
+  const repos = config.projects.filter(r => !only.length || only.includes(r.name) || only.includes(r.repo));
 
   // Every repo's material is read before any agent runs, so a long session cannot leave
   // the next repo's reads on stale connections.
@@ -331,7 +329,7 @@ async function main() {
     if (!reasons.length && !force) { console.error(`${cfg.name}: quiet, skipped`); continue; }
     const body = g
       ? material({ now, since, ...g, runs })
-      : `${runs.length ? `Unattended runs since the last brief:\n${runs.map(runLine).join('\n')}\n\n` : ''}The script could not read GitHub for this repo (${error}), so there is no material. Read it yourself with \`gh\`: the open issues, the issues and PRs updated since the last brief, and the closed issues labelled \`verify\`, with the comments of those that matter. Mention in one line that the brief was put together without the usual material.`;
+      : `${runs.length ? `Unattended runs since the last brief:\n${runLines(runs).join('\n')}\n\n` : ''}The script could not read GitHub for this repo (${error}), so there is no material. Read it yourself with \`gh\`: the open issues, the issues and PRs updated since the last brief, and the closed issues labelled \`verify\`, with the comments of those that matter. Mention in one line that the brief was put together without the usual material.`;
     const prompt = template
       .replaceAll('{{REPO}}', cfg.repo).replace('{{TODAY}}', localDate(now, TZ))
       .replace('{{SINCE}}', state.since ? since.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never (this is the first)')
@@ -344,8 +342,8 @@ async function main() {
     }
     console.error(`${cfg.name}: briefing (${reasons.join(', ') || 'forced'}), ${g?.comments.size ?? 0} stories, ${Math.round(prompt.length / 1000)}k chars of material`);
     try {
-      const a = runAgent(cfg, prompt);
-      console.error(`${cfg.name}: ${a.turns} turns, $${a.cost?.toFixed(2)}`);
+      const a = runAgent(cfg, prompt, config.brief.model);
+      console.error(`${cfg.name}: ${config.brief.model}, ${a.turns} turns, $${a.cost?.toFixed(2)}`);
       if (a.text === 'NOTHING') { saves.push(() => state.save(now, '(nothing worth saying)')); continue; }
       sections.push({ ...cfg, ...a });
       saves.push(() => state.save(now, a.text));

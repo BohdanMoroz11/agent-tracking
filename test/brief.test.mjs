@@ -1,20 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRepos, runLine, shouldBrief, toMessages, toTelegram } from '../brief/brief.mjs';
+import { runLine, runLines, shouldBrief, toMessages, toTelegram } from '../brief/brief.mjs';
 
 const TZ = 'Europe/Kyiv';
 const at = s => new Date(`${s}T06:00:00Z`);
 const issue = body => ({ body, labels: [] });
-
-test('repos file: checkout and title are optional', () => {
-  const [a, b] = parseRepos('# comment\nacme/api\nacme/portal ~/w/sp Acme Portal  # note\n\n');
-  assert.equal(a.name, 'api');
-  assert.match(a.checkout, /\/projects\/api$/);
-  assert.equal(a.title, 'api');
-  assert.match(b.checkout, /\/w\/sp$/);
-  assert.ok(!b.checkout.startsWith('~'));
-  assert.equal(b.title, 'Acme Portal');
-});
 
 test('a quiet repo speaks only when a date comes due, or on Monday if anything is overdue', () => {
   const open = [issue('**Waiting on:** Meta · **Recheck:** 2026-11-03')];
@@ -35,6 +25,11 @@ test('unattended runs make a quiet repo speak, and stopped runs carry their resu
   assert.match(runLine({ ...run, outcome: 'stopped', detail: 'pick the retention period' }), /needs the user: pick the retention period\. Resume: `cd \/w\/r\/7 && claude --resume abc`$/);
   assert.match(runLine({ ...run, outcome: 'failed', detail: 'timed out after 2 hours' }), /FAILED: timed out after 2 hours\. Resume: /);
   assert.match(runLine({ ...run, outcome: 'unclear', detail: 'done' }), /ended without saying how/);
+  // What a run took is on its line, and the lines end with the total.
+  const took = { ...run, outcome: 'pr', detail: 'https://github.com/o/r/pull/9', model: 'opus', cost: 5.538, started: '2026-12-08T00:00:00Z', ended: '2026-12-08T00:12:10Z' };
+  assert.match(runLine(took), /waiting for the user's merge\. \(opus, \$5\.54, 12 min\)$/);
+  assert.match(runLine({ ...took, outcome: 'failed', detail: 'no', cost: null }), /FAILED: no\. \(opus, 12 min\) Resume: /);
+  assert.equal(runLines([took, { ...took, cost: 1 }]).at(-1), 'Together: 2 runs, $6.54.');
 });
 
 test('telegram: escapes, links issue numbers, and adds the resume line', () => {

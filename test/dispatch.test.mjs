@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { limitFor, parseLimits, parseResult, pick, queue, startedOn } from '../dispatch/dispatch.mjs';
+import { parseResult, pick, queue, startedOn } from '../dispatch/dispatch.mjs';
 
 const TZ = 'Europe/Kyiv';
 let n = 0;
 const issue = (labels, over = {}) => ({ number: ++n, title: `issue ${n}`, labels: labels.map(name => ({ name })), created_at: '2026-11-10T10:00:00Z', ...over });
 
-test('the queue holds gate:auto issues nobody is on, by priority and then age, across repos', () => {
-  const a = { name: 'a' }, b = { name: 'b' };
+test('the queue holds gate:auto issues nobody is on: the projects in their order, then priority, then age', () => {
+  const a = { name: 'a', order: 0 }, b = { name: 'b', order: 1 };
   const oldP3 = issue(['bug', 'p3', 'gate:auto'], { created_at: '2026-09-01T10:00:00Z' });
   const p2 = issue(['bug', 'p2', 'gate:auto']);
   const olderP2 = issue(['feature', 'p2', 'gate:auto'], { created_at: '2026-10-01T10:00:00Z' });
@@ -20,8 +20,9 @@ test('the queue holds gate:auto issues nobody is on, by priority and then age, a
     issue(['bug', 'p1', 'gate:auto', 'gate:manual']),
     issue(['bug', 'p1', 'gate:auto'], { pull_request: {} }),
   ];
-  const q = queue([{ cfg: a, open: [oldP3, p2, ...skipped] }, { cfg: b, open: [olderP2, p1] }]);
-  assert.deepEqual(q.map(x => [x.cfg.name, x.issue.number]), [['b', p1.number], ['b', olderP2.number], ['a', p2.number], ['a', oldP3.number]]);
+  // Given out of order: the first project goes first even though the second has a p1.
+  const q = queue([{ cfg: b, open: [olderP2, p1] }, { cfg: a, open: [oldP3, p2, ...skipped] }]);
+  assert.deepEqual(q.map(x => [x.cfg.name, x.issue.number]), [['a', p2.number], ['a', oldP3.number], ['b', p1.number], ['b', olderP2.number]]);
 });
 
 test('a run says how it ended on its last RESULT line', () => {
@@ -30,17 +31,6 @@ test('a run says how it ended on its last RESULT line', () => {
   assert.deepEqual(parseResult('RESULT: CLOSED: fixed by #40'), { outcome: 'closed', detail: 'fixed by #40' });
   assert.equal(parseResult('I opened a pull request.').outcome, 'unclear');
   assert.equal(parseResult('').outcome, 'unclear');
-});
-
-test('the limit file: a number for every project, and a line for one project', () => {
-  assert.deepEqual(parseLimits('5\n'), { every: 5, of: {} });
-  assert.deepEqual(parseLimits('# off for now\n0'), { every: 0, of: {} });
-  assert.deepEqual(parseLimits(''), { every: 2, of: {} });
-  assert.deepEqual(parseLimits('many'), { every: 2, of: {} });
-  const limits = parseLimits('2\nhr-ai 4   # more here\nacme/shop: 0\n');
-  assert.equal(limitFor(limits, { repo: 'AltekLLC/hr-ai', name: 'hr-ai' }), 4);
-  assert.equal(limitFor(limits, { repo: 'acme/shop', name: 'shop' }), 0);
-  assert.equal(limitFor(limits, { repo: 'acme/other', name: 'other' }), 2);
 });
 
 test('each project starts up to what is left of its own limit, in the order of the queue', () => {

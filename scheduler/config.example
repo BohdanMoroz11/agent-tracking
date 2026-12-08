@@ -1,0 +1,20 @@
+# agent-tracking settings: everything the brief and the unattended runs decide with.
+# The file is read at each start, so an edit applies from the next one.
+# To check an edit, print the settings in use and what would start (it runs nothing):
+#   node ~/projects/agent-tracking/dispatch/dispatch.mjs
+
+# --- Morning brief
+brief-model            fable   # the model its sessions use (a name `claude --model` takes)
+
+# --- Unattended runs
+runs-model             opus    # the model each run uses
+runs-at-once           3       # how many run at the same time
+runs-hours             2       # a run is stopped after this many hours
+runs-permission-mode   auto    # the Claude Code permission mode of a run
+runs-worktrees         ~/.local/share/agent-tracking/worktrees   # one folder per issue, under the project's name
+
+# --- Projects, highest priority first
+# The first project's runs start first, so when usage runs out the last one loses.
+# The number is how many unattended runs the project may start in a day; 0 is none.
+# The brief covers every project listed, whatever its number.
+#   owner/name   runs a day   [checkout, default ~/projects/<name>]   [title in the brief]
