@@ -14,19 +14,19 @@
 // with their runs a day. The order is the project, then the issue's priority, then
 // age. Issues that are `now` or `blocked` are skipped.
 //
-// With `orca on` each run works in an Orca workspace linked to its issue, and its
-// session is left there as a tab when it ends (orca.mjs); otherwise in a plain git
-// worktree. Either is removed once its issue is closed.
+// With `orca on` each run is a session in Orca: a workspace linked to its issue, with
+// Claude running in a tab the user can watch (orca.mjs). Otherwise it is `claude -p`
+// in a plain git worktree. Either is removed once its issue is closed.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { all, githubToken, readRuns, runLine, runsFile } from '../brief/brief.mjs';
 import { CONFIG_FILE, describe, loadConfig } from '../config.mjs';
 import { GATES, labelsOf, localDate } from '../digest/digest.mjs';
-import { createWorkspace, markWorkspace, openSession, orcaReady, removeWorkspace } from '../orca.mjs';
+import { closeSession, createWorkspace, markWorkspace, openSession, orcaReady, removeWorkspace, startSession, watchSession } from '../orca.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOME = homedir();
@@ -121,9 +121,31 @@ function prune(cfg, open, runs) {
   }
 }
 
-// What the user finds on the board in the morning: the workspace marked with how the
-// run ended, and its session as a tab to go on with. A slip here does not undo the run.
-function leaveInOrca(run, runs) {
+// The run as a live session in its Orca workspace. The prompt goes through a file
+// beside the run records. A session that runs out of time is stopped, and reopened
+// so that the user can still go on with it.
+async function sessionInOrca(run, prompt, runs, promptFile) {
+  const flags = ['--model', runs.model, '--permission-mode', runs.permissionMode];
+  mkdirSync(dirname(promptFile), { recursive: true });
+  writeFileSync(promptFile, prompt);
+  let tab;
+  try {
+    tab = startSession({ path: run.worktree, title: `run #${run.issue}`, sessionId: run.sessionId, promptFile, flags });
+  } catch (e) { return { error: `could not start the session in Orca: ${clip(e.message, 300)}` }; }
+  const r = await watchSession({ sessionId: run.sessionId, done: text => parseResult(text).outcome !== 'unclear', timeout: runs.hours * 3600000, timing: runs.timing });
+  if (r.timedOut) {
+    try {
+      closeSession(tab);
+      openSession({ path: run.worktree, title: `run #${run.issue}`, sessionId: run.sessionId, flags });
+    } catch (e) { console.error(`#${run.issue}: could not stop the session in Orca: ${clip(e.message, 200)}`); }
+    return { error: `timed out after ${runs.hours} hours` };
+  }
+  return r.error ? { error: clip(r.error, 300) } : { text: r.text };
+}
+
+// What the user finds on the board: the workspace marked with how the run ended. The
+// session is already there, in its tab. A slip here does not undo the run.
+function leaveInOrca(run) {
   const [status, note] = {
     pr: ['in-review', `PR ${run.detail}`],
     closed: ['completed', `Closed the issue: ${run.detail}`],
@@ -131,9 +153,8 @@ function leaveInOrca(run, runs) {
     failed: ['in-progress', `Failed: ${run.detail}`],
   }[run.outcome] ?? ['in-progress', `Ended without saying how: ${run.detail}`];
   try {
-    openSession({ path: run.worktree, title: `run #${run.issue}`, sessionId: run.sessionId, flags: ['--model', runs.model, '--permission-mode', runs.permissionMode] });
     markWorkspace(run.worktree, { status, comment: clip(note.replace(/\s+/g, ' '), 200), unread: true });
-  } catch (e) { console.error(`#${run.issue}: could not leave the session in Orca: ${clip(e.message, 200)}`); }
+  } catch (e) { console.error(`#${run.issue}: could not mark the workspace in Orca: ${clip(e.message, 200)}`); }
 }
 
 // Where the user goes on with a run's session.
@@ -183,9 +204,11 @@ export async function runOne(pick, template, runs) {
   console.error(`${cfg.name} #${issue.number}: started (${issue.title})`);
   const prompt = template.replaceAll('{{REPO}}', cfg.repo).replaceAll('{{NUMBER}}', issue.number)
     .replaceAll('{{BRANCH}}', branch).replaceAll('{{TITLE}}', issue.title);
-  const r = await claude(worktree, prompt, sessionId, runs);
+  const r = runs.orca
+    ? await sessionInOrca(run, prompt, runs, join(dirname(runsFile(cfg.name)), 'prompts', `${issue.number}.txt`))
+    : await claude(worktree, prompt, sessionId, runs);
   Object.assign(run, r.error ? { outcome: 'failed', detail: r.error } : { ...parseResult(r.text), cost: r.cost, turns: r.turns }, { ended: new Date().toISOString() });
-  if (runs.orca) leaveInOrca(run, runs);
+  if (runs.orca) leaveInOrca(run);
   if (run.outcome === 'failed') handOver(pick, run);
   mkdirSync(dirname(runsFile(cfg.name)), { recursive: true });
   appendFileSync(runsFile(cfg.name), `${JSON.stringify(run)}\n`);

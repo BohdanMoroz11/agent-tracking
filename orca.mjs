@@ -1,12 +1,15 @@
 // Orca from the command line. Orca is the app the user manages their agent sessions
 // in; with `orca on` in the settings file, what the timers start shows up there beside
-// what the user starts by hand: each unattended run in a workspace of its own, linked
-// to its issue, and every finished session as a tab the user can type into.
+// what the user starts by hand.
 //
-// The sessions themselves still run under the script (`claude -p`), which is what
-// tells exactly when a run ended, how, and what it cost. Orca gets the worktree
-// before the run and the session after it.
+// An unattended run IS a session in Orca: a workspace of its own, linked to its issue,
+// with Claude running in a tab the user can watch and type into. The script only
+// starts it and reads the session's transcript to learn how it ended (`watchSession`).
+// The brief's sessions run under the script and are left as tabs afterwards.
 import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 function orca(...args) {
   let out;
@@ -46,14 +49,22 @@ export function markWorkspace(path, { status, comment, unread }) {
     ...(comment ? ['--comment', comment] : []), ...(unread ? ['--unread'] : []));
 }
 
-// The finished session as a tab in its workspace, waiting for the user to go on with it.
-// `flags` are claude's own, so the tab keeps the model and permission mode of the run
-// whatever Orca's defaults for a new agent are. Returns the tab's handle.
-export function openSession({ path, title, sessionId, flags = [] }) {
-  const r = orca('terminal', 'create', '--worktree', `path:${path}`, '--title', title,
-    '--command', ['claude', '--resume', sessionId, ...flags].join(' '));
+// A tab in a workspace running this command, which Orca types into the tab's shell.
+// Returns the tab's handle.
+function openTab({ path, title, command }) {
+  const r = orca('terminal', 'create', '--worktree', `path:${path}`, '--title', title, '--command', command);
   return r.terminal?.handle ?? r.handle;
 }
+
+// A new Claude session in a tab, working on the prompt in `promptFile` (a file, so that
+// nothing long or quoted is typed into the shell). `flags` are claude's own: the model
+// and permission mode are the caller's, whatever Orca's defaults for a new agent are.
+export const startSession = ({ path, title, sessionId, promptFile, flags = [] }) =>
+  openTab({ path, title, command: `${['claude', '--session-id', sessionId, ...flags].join(' ')} "$(cat '${promptFile}')"` });
+
+// A session that already ran, as a tab waiting for the user to go on with it.
+export const openSession = ({ path, title, sessionId, flags = [] }) =>
+  openTab({ path, title, command: ['claude', '--resume', sessionId, ...flags].join(' ') });
 
 export function closeSession(handle) {
   orca('terminal', 'close', '--terminal', handle, '--tab');
@@ -62,4 +73,55 @@ export function closeSession(handle) {
 // Removes the worktree, its tabs and its local branch.
 export function removeWorkspace(path) {
   orca('worktree', 'rm', '--worktree', `path:${path}`, '--force');
+}
+
+// ---------------------------------------------------------------- how a session in a tab ended
+
+// A session typed into a tab never exits, and Orca's idle signal can fire while it is
+// still working, so the end is read from the transcript Claude Code keeps of every
+// session: <claude dir>/projects/<folder>/<session id>.jsonl, a line per message.
+const transcriptOf = sessionId => {
+  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
+  return (existsSync(projects) ? readdirSync(projects) : []).map(d => join(projects, d, `${sessionId}.jsonl`)).find(existsSync);
+};
+
+// The session's last own message (not a subagent's): its text, whether it closed the
+// turn, and whether it is Claude Code reporting a failed request (a usage limit, say).
+export function lastMessage(transcript) {
+  const lines = transcript.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let e;
+    try { e = JSON.parse(lines[i]); } catch { continue; }
+    if (e.type !== 'assistant' || e.isSidechain) continue;
+    const text = (e.message?.content ?? []).filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+    return { text, error: e.isApiErrorMessage === true, closed: e.message?.stop_reason !== 'tool_use' };
+  }
+  return null;
+}
+
+const TIMING = { every: 10 * 1000, settle: 20 * 1000, quiet: 10 * 60 * 1000, start: 3 * 60 * 1000 };
+
+// Waits for the session to end and says how: `{ text }` is its last message, `{ error }`
+// is what went wrong. `done(text)` tells a finished reply from a pause in the work (the
+// session can close a turn while a background task of its own still runs). A reply that
+// is not `done` counts as the end only after the session has been quiet for a long while.
+export async function watchSession({ sessionId, done, timeout, timing = TIMING }) {
+  const began = Date.now();
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  for (;;) {
+    await sleep(timing.every);
+    const waited = Date.now() - began;
+    const file = transcriptOf(sessionId);
+    if (!file) {
+      if (waited > timing.start) return { error: 'the session did not start in its Orca tab' };
+      continue;
+    }
+    const still = Date.now() - statSync(file).mtimeMs;
+    const last = lastMessage(readFileSync(file, 'utf8'));
+    if (last?.closed && still >= timing.settle) {
+      if (last.error) return { error: `claude failed: ${last.text}` };
+      if (done(last.text) || still >= timing.quiet) return { text: last.text };
+    }
+    if (waited > timeout) return { error: 'timed out', timedOut: true };
+  }
 }
