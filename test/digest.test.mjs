@@ -61,10 +61,13 @@ test('blocked with no Recheck date is a label problem', () => {
   assert.match(s.labelProblems[0].problem, /no Recheck/);
 });
 
-test('two gate labels are a label problem; one gate or none is not', () => {
+test('two gate labels are a label problem; an issue with no gate is listed unless it is `now`', () => {
   const two = issue(['bug', 'p2', 'gate:auto', 'gate:manual']);
-  const s = summarize({ open: [two, issue(['bug', 'p2', 'gate:manual']), issue(['bug', 'p2'])], closed: [], now, tz: TZ });
+  const none = issue(['bug', 'p2']);
+  const open = [two, issue(['bug', 'p2', 'gate:manual']), none, issue(['bug', 'p2', 'now'])];
+  const s = summarize({ open, closed: [], now, tz: TZ });
   assert.deepEqual(s.labelProblems.map(i => [i.number, i.problem]), [[two.number, '2 gate labels']]);
+  assert.deepEqual(s.noGate.map(i => i.number), [none.number]);
 });
 
 test('titles are escaped and a long digest fits in one Telegram message', () => {

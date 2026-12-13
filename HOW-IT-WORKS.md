@@ -139,7 +139,7 @@ Worktrees are removed once their issue is closed. Until then the worktree is als
 
 - **GitHub is the source of truth.** The team reads Jira; nobody edits it.
 - **State is a label:** `now` (in progress, for as long as the work takes), `blocked`, or none. Closing an issue clears its state and Waiting line on its own. A shipped fix that needs proof closes anyway, with the `verify` label and a `**Verify:** … · **On:** date` line; the brief measures it on that date.
-- **The gate is a label too:** `gate:auto` (an unattended run starts it) or `gate:manual` (the user starts it), as defined in the [README](README.md#the-workflow-it-is-built-for). Agents set it once they know the work, and change it with a comment that starts `gate:`. An issue with no gate has not been scoped yet, which is not a label problem; two gates on one issue are. Nobody changes the gate of an issue that is `now`.
+- **The gate is a label too:** `gate:auto` (an unattended run starts it) or `gate:manual` (the user starts it), as defined in the [README](README.md#the-workflow-it-is-built-for). Agents set it when they open an issue, and change it with a comment that starts `gate:`. An issue that is `now` needs none; whoever takes `now` off sets it. Nobody will start an open issue that has neither: it came from outside the agents' flow (a teammate, the GitHub UI), and the brief lists it until it has a gate. Two gates on one issue are a label problem too. Nobody changes the gate of an issue that is `now`.
 - **Agents finish what they start:** they take the next step themselves when they can, and otherwise say what an issue needs to close and from whom.
 - **Docs hold no status.** Anything with a date or a "next step" is an issue.
 

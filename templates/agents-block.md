@@ -8,7 +8,7 @@ Work is tracked as GitHub issues in this repo. Keep them right without being ask
 
 - **one type:** `bug`, `feature`, `refactor`, `ops` (config, accounts, customer requests, infrastructure) or `investigation` (find out why; it ends in a finding or a new issue);
 - **one priority,** set when it is opened: `p1`, `p2` or `p3`, as defined for this repo in **Work tracking in this repo** below. It says how much the issue matters, not when it gets done;
-- **one gate,** once the work is scoped: `gate:auto` or `gate:manual`. It says how the issue starts: on its own, or by the user (see **Gate** below). An issue nobody has scoped yet has none;
+- **one gate,** unless it is `now`: `gate:auto` or `gate:manual`. It says how the issue starts: on its own, or by the user (see **Gate** below). Set it when you open the issue. One you start on right away needs none while it is `now`;
 - **at most one state:**
   - `now`: in progress, for as long as someone is on it, which can be days or many sessions: the user, or an unattended run until its pull request is merged. It includes chasing someone outside (add the Waiting line);
   - `blocked`: parked until someone outside acts or time passes (a fix that needs a week of data to confirm), and nobody is chasing it;
@@ -21,7 +21,9 @@ A `p1` always has a state.
 - `gate:auto`: what to do is clear from the issue, and an agent can take it from here to a pull request or a finding with no decision from the user. A confirmed bug with a clear fix is `gate:auto` wherever it sits, auth and money included, because the user reviews every pull request. A small choice the user would accept either way is the agent's to make and to list in the pull request. Finding out why (an `investigation`, or a bug whose cause is not known yet) is `gate:auto` when it only reads.
 - `gate:manual`: the user starts it. A decision is left that changes what gets built, it needs a design, it means changing production directly and not through a pull request, the work is the user's own or another team's, or the issue is too vague or out of date to work from.
 
-Set the gate when you know the work: you have read the issue's comments and the code it touches, and know how it would be done. An unattended run has only the issue to go on, so make the body true before you set `gate:auto`: fold in what the comments decided, drop what no longer holds, say when it is done, and mark a proposal of yours as a proposal (a decision carries who made it and when). An issue you have not scoped gets no gate; do not guess one.
+Set the gate when you open an issue you are not starting on, something you found along the way included. One question decides it: is it clear from the issue what is wanted and when it is done, with no decision of the user's left? If yes, it is `gate:auto`, even when the cause still has to be found or you have not read the code: finding out is the run's work, and a run that meets a real decision stops and sets `gate:manual` itself. If no, or you cannot tell, it is `gate:manual`. An open issue with neither `now` nor a gate is one nobody will start, so do not leave one, and set the gate on any you come across.
+
+An unattended run has only the issue to go on, so make the body true before you set `gate:auto`: fold in what the comments decided, drop what no longer holds, say when it is done, and mark a proposal of yours as a proposal (a decision carries who made it and when).
 
 Whether an issue can start yet is not its gate. One that waits on a date, on another issue or on someone is `blocked` with the Waiting line, whatever its gate, and the scheduled run skips `blocked` and `now`.
 

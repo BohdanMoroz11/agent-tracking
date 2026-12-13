@@ -18,7 +18,7 @@ const NEXT_SHOWN = 5;
 const STATES = ['now', 'next', 'blocked'];
 const TYPES = ['bug', 'feature', 'refactor', 'ops', 'investigation'];
 // How an issue starts: on its own (an unattended run, dispatch/) or by the user.
-// An issue with no gate is not a problem: it has not been scoped yet.
+// Every open issue has one unless someone is on it (`now`): with neither, nobody starts it.
 export const GATES = ['gate:auto', 'gate:manual'];
 
 // ---------------------------------------------------------------- pure logic
@@ -86,6 +86,7 @@ export function summarize({ open, closed, verify = [], now, tz }) {
     quiet: items.filter(i => has(i, 'now') && i.updated < quietBefore)
       .map(i => ({ ...i, days: Math.floor((now.getTime() - i.updated) / DAY) })).sort(byPriority),
     labelProblems,
+    noGate: items.filter(i => !has(i, 'now') && !GATES.some(g => has(i, g))).sort(byPriority),
     verifyDue: verifying.filter(v => v.on && v.on <= today).sort((a, b) => a.on.localeCompare(b.on)),
     verifyLater: verifying.filter(v => v.on && v.on > today).sort((a, b) => a.on.localeCompare(b.on)),
     now: items.filter(i => has(i, 'now')).sort(byPriority),
@@ -118,6 +119,7 @@ export function render(title, s) {
     ...s.p1NoState.map(i => line(i, ' — p1 with no state')),
     ...s.quiet.map(i => line(i, ` — <code>now</code>, quiet ${i.days} days`)),
     ...s.labelProblems.map(i => line(i, ` — ${esc(i.problem)}`)),
+    ...s.noGate.map(i => line(i, ' — no gate')),
   ];
   out.push('<b>Needs you</b>', ...(needs.length ? needs : ['Nothing.']), '');
   if (s.now.length) out.push(`<b>Now</b> (${s.now.length})`, ...s.now.map(i => line(i, i.who ? ` — waiting on ${esc(i.who)}` : '')), '');
