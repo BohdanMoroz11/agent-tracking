@@ -116,6 +116,7 @@ export function material({ now, since, open, closedSince, verify, comments, pull
   fact('`now` with no update for a week', facts.quiet, i => `- #${i.number} quiet ${i.days} days`);
   fact('p1 with no state', facts.p1NoState, i => `- #${i.number}`);
   fact('Label problems', facts.labelProblems, i => `- #${i.number} ${i.problem}`);
+  fact('No gate and nobody on it (no night run takes these)', facts.noGate, i => `- #${i.number} ${i.title}`);
   out.push(`Open: ${open.length}. Closed since the last brief: ${closedSince.length}.`, '');
 
   if (runs.length) out.push('## Unattended runs since the last brief (`gate:auto` issues started with nobody watching)', ...runLines(runs), '');
