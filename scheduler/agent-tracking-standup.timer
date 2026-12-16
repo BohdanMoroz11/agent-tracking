@@ -1,0 +1,11 @@
+[Unit]
+Description=agent-tracking: standup digest at %AT% Kyiv time, on workdays
+
+[Timer]
+# Workdays only, like the brief: Monday's covers everything since Friday's. The
+# time is `standup-at` in the settings file, written here by scheduler/install.sh.
+OnCalendar=Mon..Fri *-*-* %AT%:00 Europe/Kyiv
+# No Persistent=: a digest for a standup that is over is no use.
+
+[Install]
+WantedBy=timers.target

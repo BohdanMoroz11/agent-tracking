@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tell the user on Telegram that a timer's service failed, with the log lines
-# that say why. systemd runs this through OnFailure= on the brief and dispatch
-# services, so a broken timer is noticed the same morning rather than days later.
+# that say why. systemd runs this through OnFailure= on the brief, standup and
+# dispatch services, so a broken timer is noticed the same day rather than days later.
 #
 #   notify-failure.sh <unit> "<what happened>"
 #

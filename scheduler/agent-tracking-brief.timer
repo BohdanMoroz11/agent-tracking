@@ -1,11 +1,12 @@
 [Unit]
-Description=agent-tracking: morning brief at 08:00 Kyiv time, on workdays
+Description=agent-tracking: morning brief at %AT% Kyiv time, on workdays
 
 [Timer]
 # Workdays only: Monday's brief covers the weekend. The time zone is explicit,
-# so the devbox's own zone and DST don't matter.
-OnCalendar=Mon..Fri *-*-* 08:00:00 Europe/Kyiv
-# If the devbox was off or asleep at 08:00, run as soon as it is back.
+# so the devbox's own zone and DST don't matter. The time is `brief-at` in the
+# settings file, written here by scheduler/install.sh.
+OnCalendar=Mon..Fri *-*-* %AT%:00 Europe/Kyiv
+# If the devbox was off or asleep at that time, run as soon as it is back.
 Persistent=true
 
 [Install]

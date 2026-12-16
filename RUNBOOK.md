@@ -20,10 +20,10 @@ You only do this the first time.
 
       A private chat id is a positive number; a group id is negative. **The number before the `:` in the bot token is the bot's own id, not a chat id**: using it fails with "the bot can't send messages to the bot". If nothing prints, send the bot `/start` first.
 3. **This kit** cloned locally: `git clone git@github.com:BohdanMoroz11/agent-tracking.git ~/projects/agent-tracking`, with `gh` logged in and Node 22+.
-4. **The timers** on the devbox, both on workdays: the unattended runs at 02:00 Kyiv ([how they work](HOW-IT-WORKS.md#the-unattended-runs)) and the morning brief at 08:00 ([how it works](HOW-IT-WORKS.md#the-morning-brief)):
+4. **The timers** on the devbox, all on workdays at the settings file's times: the unattended runs at 02:00 Kyiv ([how they work](HOW-IT-WORKS.md#the-unattended-runs)), the morning brief at 08:00 ([how it works](HOW-IT-WORKS.md#the-morning-brief)) and the standup digest at 15:30 ([how it works](HOW-IT-WORKS.md#the-standup-digest)):
    1. `claude` installed and logged in, with the same settings you work with (it runs in auto mode and reads production the way your sessions do), and `gh` logged in.
    2. `~/.config/agent-tracking/telegram.env`, mode 600, with `TELEGRAM_BOT_TOKEN=…` and `TELEGRAM_CHAT_ID=…`. The brief and the failure alert are sent with it.
-   3. `~/projects/agent-tracking/scheduler/install.sh`. It installs the two systemd user timers, and creates the settings file `~/.config/agent-tracking/config` ([what is in it](HOW-IT-WORKS.md#the-settings-file)): the models, the limits of the unattended runs, and the projects in priority order. Then test it **through systemd**, as the script prints. A run from your own shell can pass while the timer fails, as [HOW-IT-WORKS](HOW-IT-WORKS.md#the-morning-brief) explains.
+   3. `~/projects/agent-tracking/scheduler/install.sh`. It installs the three systemd user timers, and creates the settings file `~/.config/agent-tracking/config` ([what is in it](HOW-IT-WORKS.md#the-settings-file)): the times, the models, the limits of the unattended runs, and the projects in priority order. Run it again after changing a time. Then test it **through systemd**, as the script prints. A run from your own shell can pass while the timer fails, as [HOW-IT-WORKS](HOW-IT-WORKS.md#the-morning-brief) explains.
 
 ## Per project
 

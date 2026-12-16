@@ -22,6 +22,12 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
    unattended runs ◄── devbox timer, 02:00 Kyiv, workdays
    (devbox: a worktree and a Claude session per `gate:auto` issue; each ends in a
    pull request or a stop, and the morning brief reports them)
+
+   standup digest ◄── devbox timer, 15:30 Kyiv, workdays
+   (devbox: one Claude session for all projects, no tools → Telegram, a few bullets)
+
+   The times are the settings file's (brief-at, runs-at, standup-at); these are the
+   example's.
 ```
 
 | Piece | Lives in | Started by | Needs |
@@ -31,6 +37,7 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
 | Cleanup on close | `.github/workflows/tracking-on-close.yml` in each repo | an issue closing | nothing |
 | Morning brief | `brief/` here, run on the devbox | the devbox timer, 08:00 Kyiv, Monday to Friday | `claude` logged in; the settings file `~/.config/agent-tracking/config`; `~/.config/agent-tracking/telegram.env`; a checkout of each repo |
 | Unattended runs | `dispatch/` here, run on the devbox | the devbox timer, 02:00 Kyiv, Monday to Friday | the same as the brief |
+| Standup digest | `standup/` here, run on the devbox | the devbox timer, 15:30 Kyiv, Monday to Friday | the same as the brief |
 | PR ↔ issue check | `.github/workflows/tracking-issue-link.yml` in each repo | every PR | nothing; it only warns, never fails |
 | Labels | `labels.tsv` here, plus each repo's `.github/tracking-labels.tsv` | `labels.sh`, by hand | `gh` |
 
@@ -69,7 +76,11 @@ Everything the brief and the unattended runs decide with is in `~/.config/agent-
 | Line | What it sets |
 |---|---|
 | `orca on` | `on`: the runs work in Orca workspaces and finished sessions are left as tabs there ([Orca](#orca)). `off`: plain git worktrees and resume commands |
+| `brief-at 08:00` | when the brief goes out, Kyiv time, on workdays |
 | `brief-model fable` | the model of the brief's sessions |
+| `standup-at 15:30` | when the standup digest goes out, Kyiv time, on workdays |
+| `standup-model sonnet` | the model of the standup digest's session |
+| `runs-at 02:00` | when the unattended runs start, Kyiv time, on workdays |
 | `runs-model opus` | the model of each unattended run |
 | `runs-at-once 3` | how many runs go at the same time |
 | `runs-hours 2` | a run is stopped after this many hours |
@@ -77,13 +88,13 @@ Everything the brief and the unattended runs decide with is in `~/.config/agent-
 | `runs-worktrees ~/…` | where the runs' worktrees go when `orca` is `off` |
 | `owner/name 2 [checkout] [title]` | a project and its runs a day (0: none; the brief still covers it). **The order of these lines is the projects' priority.** Checkout defaults to `~/projects/<name>` |
 
-The file is read at each start, so an edit applies from the next one. A file with a missing setting, a misspelt one or a project without its number is not used at all: the brief or the runs fail and say which line, and the failure alert goes out. To check an edit:
+The file is read at each start, so an edit applies from the next one. The times are the exception: systemd reads a timer's time when it is installed, so `scheduler/install.sh` writes the three times into the timers, and a changed time applies once it has run again. A file with a missing setting, a misspelt one or a project without its number is not used at all: the brief or the runs fail and say which line, and the failure alert goes out. To check an edit:
 
 ```bash
 node ~/projects/agent-tracking/dispatch/dispatch.mjs
 ```
 
-It prints the settings in use, the runs of the last 24 hours with their model, cost and time, how many each project started today, and the queue with what would start now. It runs nothing. The two start times are not in the file: they are the timers' (`scheduler/*.timer`).
+It prints the settings in use, the runs of the last 24 hours with their model, cost and time, how many each project started today, and the queue with what would start now. It runs nothing. When an installed timer's time is not the one in the file, it says so: run `scheduler/install.sh`.
 
 ## Orca
 
@@ -98,9 +109,21 @@ It prints the settings in use, the runs of the last 24 hours with their model, c
 
 What it needs: Orca's command line on the devbox, and Orca's server running there. The server is started by the Orca app when it connects, and keeps running after the app closes, but after a reboot it is down until the app connects again. **When it is down, no unattended run starts**, and the failure alert says so: there is no second way of running, so that everything that ran is on the board. The repo's own Orca setup hook (`orca.yaml`) is not run for these workspaces: a run sets up what it needs itself.
 
+## The standup digest
+
+The timer runs `standup/standup.mjs --send` on workdays at `standup-at` (15:30 to begin with), before the maintainer's standup. It is a reminder of what to say, much shorter than the brief:
+
+1. **Material.** For every project in the settings file, from GitHub: the issues closed, the pull requests merged, opened or closed since the last digest, the issues opened since then that are still open, the commits on the default branch, the unattended runs that ended, and every issue labelled `now`, with the last comment of the closed and `now` issues (where they stand). Monday's covers everything since Friday's.
+2. **One Claude session** for all projects (`claude -p`, the model of `standup-model`, no tools: it only writes from the material) turns it into a few bullets per project: done, moved, then `Now:`. A project with nothing is left out. The prompt is `standup/prompt.md`. It runs in this kit's checkout, so that with `orca on` it is left as a tab named `Standup <date>` in the kit's workspace in Orca (in place of the last one); otherwise the message ends with its `claude --resume` command.
+3. **One Telegram message.** If the session fails, the plain list goes out instead (closed, merged, open PRs, `now`) with the error, so the digest is never silent. If the whole run fails, the failure alert goes out.
+
+State, saved once Telegram took the digest: `~/.local/state/agent-tracking/standup/` holds `last-run` and `digests/<date>.txt`. Without `last-run` it covers the last workday. There is no `Persistent=`: a digest the devbox missed is not sent after the standup.
+
+To see it without sending it: `node standup/standup.mjs` (it runs the session, about $0.07 with Sonnet on a busy day); `--dry` only writes the prompt to the state directory.
+
 ## The unattended runs
 
-The timer runs `dispatch/dispatch.mjs --run` at 02:00 Kyiv on workdays, early enough to be over before the brief.
+The timer runs `dispatch/dispatch.mjs --run` at `runs-at` (02:00 Kyiv to begin with) on workdays, early enough to be over before the brief.
 
 1. **The queue.** From every project in the settings file: the open issues labelled `gate:auto` that are not `now` or `blocked`. The projects go in the order of the file, so the first project's runs start first and the last one loses when usage runs out; within a project, by priority and then oldest first. An issue that already had a run is not started again.
 2. **The limit.** Each project's line in the settings file says how many runs it may start in a day; 0 is none. A run counts on the day it started.
