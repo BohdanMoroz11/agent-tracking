@@ -24,7 +24,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { all, githubToken, readRuns, runLine, runsFile } from '../brief/brief.mjs';
-import { CONFIG_FILE, describe, loadConfig } from '../config.mjs';
+import { CONFIG_FILE, describe, loadConfig, staleTimers } from '../config.mjs';
 import { GATES, labelsOf, localDate } from '../digest/digest.mjs';
 import { closeSession, createWorkspace, markWorkspace, openSession, orcaReady, removeWorkspace, startSession, watchSession } from '../orca.mjs';
 
@@ -228,6 +228,7 @@ async function main() {
   const repos = config.projects.filter(r => !only.length || only.includes(r.name) || only.includes(r.repo));
   const settings = { ...config.runs, orca: config.use.orca };
   console.error(`settings (${CONFIG_FILE.replace(HOME, '~')}):\n${describe(config).map(l => `  ${l}`).join('\n')}`);
+  for (const l of staleTimers(config)) console.error(`  warning: ${l}`);
   if (settings.orca && !orcaReady()) {
     // No second way of running: what starts must be on the user's board.
     const down = 'Orca is not running on this machine (its server comes back when the Orca app connects to it again)';

@@ -1,6 +1,10 @@
-# agent-tracking settings: everything the brief and the unattended runs decide with.
-# The file is read at each start, so an edit applies from the next one.
-# To check an edit, print the settings in use and what would start (it runs nothing):
+# agent-tracking settings: everything the brief, the standup digest and the unattended
+# runs decide with. The file is read at each start, so an edit applies from the next
+# one. The times (the *-at lines, Kyiv time, workdays) are the exception: the timers
+# take them when they are installed, so after changing one run
+#   ~/projects/agent-tracking/scheduler/install.sh
+# To check an edit, print the settings in use and what would start (it runs nothing,
+# and says when a timer's time is not the one in this file):
 #   node ~/projects/agent-tracking/dispatch/dispatch.mjs
 
 # --- Orca
@@ -11,9 +15,16 @@
 orca                   on
 
 # --- Morning brief
+brief-at               08:00   # when it goes out
 brief-model            fable   # the model its sessions use (a name `claude --model` takes)
 
+# --- Standup digest: a few bullets on every project, what happened since the last one
+# and what is `now`, written by one session for all projects
+standup-at             15:30   # when it goes out, before the standup
+standup-model          sonnet  # the model of its session
+
 # --- Unattended runs
+runs-at                02:00   # when they start, early enough to be over before the brief
 runs-model             opus    # the model each run uses
 runs-at-once           3       # how many run at the same time
 runs-hours             2       # a run is stopped after this many hours
@@ -23,5 +34,5 @@ runs-worktrees         ~/.local/share/agent-tracking/worktrees   # with orca off
 # --- Projects, highest priority first
 # The first project's runs start first, so when usage runs out the last one loses.
 # The number is how many unattended runs the project may start in a day; 0 is none.
-# The brief covers every project listed, whatever its number.
+# The brief and the standup digest cover every project listed, whatever its number.
 #   owner/name   runs a day   [checkout, default ~/projects/<name>]   [title in the brief]

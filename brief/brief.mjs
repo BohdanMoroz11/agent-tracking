@@ -180,7 +180,7 @@ export function toMessages(header, sections, limit = 4000) {
   return messages;
 }
 
-const plain = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+export const plain = html => html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
 // ---------------------------------------------------------------- I/O
 
@@ -296,7 +296,7 @@ function runAgent(cfg, prompt, model) {
   return { sessionId, text: out.result.trim(), cost: out.total_cost_usd, turns: out.num_turns };
 }
 
-async function sendTelegram(html) {
+export async function sendTelegram(html) {
   try { await postTelegram(html, true); }
   catch (e) {
     // A formatting slip must not cost the brief: send the same text without formatting.
