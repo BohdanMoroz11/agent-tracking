@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { all, githubToken, plain, readRuns, runLines, sendTelegram, toMessages } from '../brief/brief.mjs';
+import { all, githubToken, plain, readRuns, sendTelegram, toMessages } from '../brief/brief.mjs';
 import { loadConfig } from '../config.mjs';
 import { labelsOf, localDate } from '../digest/digest.mjs';
 import { closeSession, openSession } from '../orca.mjs';
@@ -47,30 +47,53 @@ export function defaultSince(now, tz) {
 // "Fri 15:30", in the user's time zone.
 export const when = (date, tz) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date).replace(',', '');
 
+// The comment that says where an issue stands: the last one, leaving out the Jira
+// mirror's notice, which says nothing about the work.
+export const statusComment = comments => comments.filter(c => !/^Mirrored to Jira as /.test(c.body ?? '')).at(-1)?.body;
+
+// How an issue was closed, in words: closed is not the same as done.
+const CLOSED_AS = { completed: 'done', not_planned: 'not planned', duplicate: 'duplicate' };
+
 // What one project did since the last digest, and what is `now`. `updated` is every
-// issue and pull request updated since then (GitHub lists both as issues); `lastComment`
-// maps an issue number to its last comment.
+// issue and pull request updated since then (GitHub lists both as issues), in the state
+// they are in now; `lastComment` maps an issue number to its status comment.
+//
+// Every state comes from GitHub at the time of the digest. The record of a night run
+// is not: it says how the run ended, hours before, so a pull request it opened is only
+// marked in the pull request lists, which have its state now, and the other runs come
+// with their issue's state now.
 export function projectMaterial({ cfg, since, updated, now: inProgress, commits, runs, lastComment, asOf }) {
   const after = iso => iso && Date.parse(iso) >= since.getTime();
   const issues = updated.filter(i => !i.pull_request);
   const pulls = updated.filter(i => i.pull_request);
   const labels = i => labelsOf(i).join(', ') || 'no labels';
-  const said = n => (lastComment.has(n) ? ` Last comment: ${clip(lastComment.get(n), 400)}` : '');
+  const said = n => (lastComment.get(n) ? ` Last comment: ${clip(lastComment.get(n), 400)}` : '');
   const list = (title, items, fmt) => (items.length ? [`${title}:`, ...items.map(fmt)] : []);
+  const runPRs = new Set(runs.filter(r => r.outcome === 'pr').map(r => Number(String(r.detail).match(/\/pull\/(\d+)/)?.[1])));
+  const byRun = p => (runPRs.has(p.number) ? ' (opened by a night run)' : '');
+  const closedBy = new Set(runs.filter(r => r.outcome === 'closed').map(r => r.issue));
+  const otherRuns = runs.filter(r => r.outcome !== 'pr' && r.outcome !== 'closed');
+  const stateNow = n => {
+    const i = issues.find(x => x.number === n);
+    if (!i) return '';
+    return i.state === 'closed' ? ` The issue is now closed (${CLOSED_AS[i.state_reason] ?? i.state_reason ?? 'closed'}).` : ` The issue is now open [${labels(i)}].`;
+  };
+  const runHow = { stopped: 'stopped because the issue needs the user', failed: 'failed', unclear: 'ended without saying how' };
   const out = [
     ...list('Issues closed', issues.filter(i => i.state === 'closed' && after(i.closed_at)),
-      i => `- #${i.number} ${i.title} [${labels(i)}].${said(i.number)}`),
+      i => `- #${i.number} ${i.title} [${labels(i)}], closed as ${CLOSED_AS[i.state_reason] ?? i.state_reason ?? 'closed'}${closedBy.has(i.number) ? ' by a night run' : ''}.${said(i.number)}`),
     ...list('Issues opened, still open', issues.filter(i => i.state === 'open' && after(i.created_at)),
       i => `- #${i.number} ${i.title} [${labels(i)}], by ${i.user?.login ?? '?'}: ${clip(i.body, 200)}`),
-    ...list('Pull requests merged', pulls.filter(p => after(p.pull_request.merged_at)),
-      p => `- PR #${p.number} ${p.title}: ${clip(p.body, 300)}`),
-    ...list('Pull requests open, waiting for review or a merge', pulls.filter(p => p.state === 'open'),
-      p => `- PR #${p.number} ${p.title}${p.draft ? ' (draft)' : ''}, opened ${p.created_at.slice(0, 10)}: ${clip(p.body, 200)}`),
+    ...list('Pull requests merged (done, nothing waits on them)', pulls.filter(p => after(p.pull_request.merged_at)),
+      p => `- PR #${p.number} ${p.title}${byRun(p)}: ${clip(p.body, 300)}`),
+    ...list('Pull requests open now, waiting for review or a merge (the only ones that wait)', pulls.filter(p => p.state === 'open'),
+      p => `- PR #${p.number} ${p.title}${p.draft ? ' (draft)' : ''}${byRun(p)}, opened ${p.created_at.slice(0, 10)}: ${clip(p.body, 200)}`),
     ...list('Pull requests closed without a merge', pulls.filter(p => p.state === 'closed' && !p.pull_request.merged_at && after(p.closed_at)),
-      p => `- PR #${p.number} ${p.title}`),
+      p => `- PR #${p.number} ${p.title}${byRun(p)}`),
     ...list('Commits on the default branch (most are the merged pull requests above)', commits.filter(c => !c.commit.message.startsWith('Merge ')).slice(0, 30),
       c => `- ${c.commit.message.split('\n')[0]}`),
-    ...(runs.length ? ['Unattended runs (issues started on their own overnight):', ...runLines(runs).slice(0, -1)] : []),
+    ...list('Night runs that ended without a pull request (what the run said when it ended, then the issue now)', otherRuns,
+      r => `- #${r.issue} ${r.title}: the run ${runHow[r.outcome] ?? r.outcome}: ${clip(r.detail, 300)}.${stateNow(r.issue)}`),
     ...list('In progress (`now`)', inProgress,
       i => `- #${i.number} ${i.title} [${labels(i)}], last update ${Math.floor((Date.parse(asOf) - Date.parse(i.updated_at)) / DAY)} days ago.${said(i.number)}`),
   ];
@@ -116,7 +139,7 @@ async function gather(token, cfg, since) {
   ]);
   const closed = updated.filter(i => !i.pull_request && i.state === 'closed' && Date.parse(i.closed_at) >= since.getTime());
   const commented = [...new Set([...closed, ...inProgress].filter(i => i.comments > 0).map(i => i.number))].slice(0, MAX_COMMENTED);
-  const lastComment = new Map(await Promise.all(commented.map(async n => [n, (await all(token, `/repos/${cfg.repo}/issues/${n}/comments`)).at(-1)?.body ?? ''])));
+  const lastComment = new Map(await Promise.all(commented.map(async n => [n, statusComment(await all(token, `/repos/${cfg.repo}/issues/${n}/comments`))])));
   return { since, updated, now: inProgress, commits, lastComment };
 }
 

@@ -5,6 +5,8 @@ You are writing the user's standup digest. They maintain the projects below end 
 - what moved without being done: a pull request opened and waiting for review or a merge, an unattended run that stopped because it needs the user, new work that came in (from the team, a user, a bot) and is worth naming;
 - what is in progress now: the issues labelled `now`, each with a few words on where it stands, from its last comment.
 
+**Only what the material says.** Every state in it (closed, merged, open, `now`) is GitHub's at the time of this digest; comments and pull request descriptions were written earlier, so where they disagree with the lists, the lists win. A pull request waits for review or a merge only if it is in the list of open ones; never call one waiting that is not there. An issue closed as not planned or duplicate was not done: say so, or leave it out. Say what a fix does in the words of its pull request or its issue, without making it bigger, and do not link issues to each other (follow-ups, duplicates, "covered by") unless the material says so plainly.
+
 **How to write it:**
 - One bullet per item, at most about 15 words. Say what changed for the people who use the project or for the team, in words the user could say out loud at standup, not how it was done. Leave out the internals: label changes, tracking chores, tests and refactors that change nothing anyone sees, unless that was the whole day.
 - Several small related items go into one bullet ("Closed 4 small reporting bugs: #301, #305, #307, #310").
