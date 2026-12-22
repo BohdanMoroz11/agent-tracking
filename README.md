@@ -54,6 +54,7 @@ The rest are issues that sit: found by an agent along the way, filed by an audit
 | `digest/` | The label-and-date summary the brief uses for its facts and as its fallback; `--print` locally for a quick overview |
 | `scheduler/` | The devbox timers, all on workdays at the settings file's times: the unattended runs, the brief and the standup digest (`install.sh`), and `config.example`, the settings file they read |
 | `config.mjs` | Reads the settings file: the times, the models, the limits of the runs, the projects in priority order, each one repo or several |
+| `merged.mjs` | Closes the issues that a merged pull request fixes and GitHub left open: a merge into another branch than the default one, or for an issue in another repo |
 | `orca.mjs` | Orca from the command line: a workspace for each run, and finished sessions left as tabs |
 | `templates/workflows/` | The workflows `install.mjs` copies into a project: Jira sync, cleanup on close, and a non-blocking PR issue-link check |
 | `templates/agents-block.md` | The shared rules, kept between markers in each project's `AGENTS.md` |
