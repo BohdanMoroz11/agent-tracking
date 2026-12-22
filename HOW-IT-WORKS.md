@@ -213,7 +213,7 @@ A timer on the devbox runs `jira-sync/jira-sync.mjs` every `jira-every` minutes,
 2. **Whose issues.** The user's: the ones assigned to them ([Whose work](#whose-work)). Somebody else's issue is skipped before Jira is asked anything. An issue that was mirrored and is then handed on, or unassigned, keeps its Jira issue up to date, so that it still closes.
 3. **What it writes.** The Jira issue is overwritten from the GitHub one: title (ending with the repo and number, `(web-front#12)`), description, labels (with `gh-12` and `repo-web-front`), type (`bug` → Bug, `feature` → Story, else Task), status (`now` → In Progress, `blocked` → Blocked, closed → Done, else To Do) and priority (`p1`–`p3` → High, Medium, Low). A new Jira issue is assigned to the token's owner; an assignee changed in Jira is kept.
 4. **How it finds the Jira issue again.** Through the comment it leaves on the GitHub issue, `Mirrored to Jira as KEY`. The comment is made with the user's own account.
-5. **When it fails.** One issue failing does not stop the others, and the pass is repeated for that repo next time. The first failing pass sends the Telegram alert; the ones after it only log, until it works again.
+5. **When it fails.** One issue failing does not stop the others, and the pass is repeated for that repo next time. A single failed pass only logs, since the next one makes up for it. Two failed passes in a row send the Telegram alert, once; the ones after them only log, until it works again.
 
 Jira is reached with `~/.config/agent-tracking/jira.env` on the devbox: the site, the email and the API token. With the devbox off, Jira waits, and the first pass afterwards catches up.
 

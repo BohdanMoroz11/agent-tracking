@@ -330,18 +330,24 @@ async function main() {
   return { failed, dry };
 }
 
-// A failure is an error once: the timer's alert goes out for the first pass that
-// fails, and not again every few minutes while Jira or GitHub is still down. A trial
-// (--dry, --check) leaves no trace.
+// A pass that fails is repeated by the next one, so one failure is not worth an alert:
+// GitHub and Jira both have their bad minutes. The timer's alert goes out when two
+// passes in a row have failed, and not again while the mirror stays down. `before` is
+// how many passes in a row had failed before this one.
+export const alertsNow = before => before === ALERT_AFTER - 1;
+const ALERT_AFTER = 2;
+
+// A trial (--dry, --check) leaves no trace, and fails whenever something failed.
 function report({ failed, dry }) {
   const flag = join(STATE, 'failing');
+  const before = existsSync(flag) ? Number(readFileSync(flag, 'utf8')) || ALERT_AFTER : 0;
   for (const f of failed) console.error(f);
-  if (!failed.length) { if (!dry && existsSync(flag)) { rmSync(flag); console.log('the mirror works again'); } return; }
-  process.exitCode = 1;
-  if (dry) return;
-  if (existsSync(flag)) { console.error('still failing (the alert for it went out already)'); process.exitCode = 0; }
+  if (!failed.length) { if (!dry && before) { rmSync(flag); console.log('the mirror works again'); } return; }
+  if (dry) { process.exitCode = 1; return; }
   mkdirSync(STATE, { recursive: true });
-  writeFileSync(flag, new Date().toISOString());
+  writeFileSync(flag, String(before + 1));
+  if (alertsNow(before)) process.exitCode = 1;
+  else console.error(before ? 'still failing (the alert for it went out already)' : 'this pass failed; the next one repeats it, and alerts if it fails too');
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

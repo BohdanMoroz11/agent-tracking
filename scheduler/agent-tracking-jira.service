@@ -3,7 +3,7 @@ Description=agent-tracking: the Jira mirror (the user's GitHub issues that chang
 Wants=network-online.target
 After=network-online.target
 # A failure sends a Telegram alert instead of only a journal line. The script fails
-# for the first pass that does not work, not for every one after it.
+# when two passes in a row did not work, and not for the ones after them.
 OnFailure=agent-tracking-jira-failed.service
 
 [Service]
