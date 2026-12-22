@@ -16,7 +16,7 @@ jobs:
       - env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          if printf '%s' "$PR_BODY" | grep -Eiq '\b(fix(es|ed)?|close[sd]?|resolve[sd]?|refs?)[: ]+#[0-9]+'; then
+          if printf '%s' "$PR_BODY" | grep -Eiq '\b(fix(es|ed)?|close[sd]?|resolve[sd]?|refs?)[: ]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+'; then
             echo "References an issue."
           else
             echo "::warning title=No issue referenced::Add 'Fixes #N' or 'Refs #N' to the PR body if this work has an issue (AGENTS.md → Work tracking)."
