@@ -15,6 +15,7 @@ test('the example file is a complete settings file, with no project yet', () => 
   assert.deepEqual(c.standup, { at: '15:30', model: 'sonnet' });
   assert.deepEqual({ ...c.runs, worktrees: null }, { at: '02:00', model: 'opus', atOnce: 3, hours: 2, permissionMode: 'auto', worktrees: null });
   assert.ok(!c.runs.worktrees.startsWith('~'));
+  assert.deepEqual(c.jira, { every: 10 });
   assert.deepEqual(c.projects, []);
 });
 
@@ -41,10 +42,11 @@ test('a file with a missing setting, a typo or a project without its number is n
     'runs-at: "24:00" is not a value it takes',
     'runs-model: "" is not a value it takes',
     'runs-at-once: "many" is not a value it takes',
-    '"run-hours 2": not a setting (orca, brief-at, brief-model, standup-at, standup-model, runs-at, runs-model, runs-at-once, runs-hours, runs-permission-mode, runs-worktrees) and not a project (owner/name, or a "project" line with its repos indented below it)',
+    '"run-hours 2": not a setting (orca, brief-at, brief-model, standup-at, standup-model, runs-at, runs-model, runs-at-once, runs-hours, runs-permission-mode, runs-worktrees, jira-every) and not a project (owner/name, or a "project" line with its repos indented below it) or a "jira <project> <KEY>" line',
     'acme/api: the runs a day must be a number after the name (0 for none), like "acme/api 2"; a repo of a project of several repos goes on an indented line under its "project" line',
     'acme/shop: the runs a day must be a number after the name (0 for none), like "acme/shop 2"; a repo of a project of several repos goes on an indented line under its "project" line',
     'runs-hours: missing',
+    'jira-every: missing',
   ]);
   assert.deepEqual(c.projects, []);
 });
@@ -85,10 +87,29 @@ test('a timer whose installed time is not the settings file\'s is named, with wh
   const units = mkdtempSync(join(tmpdir(), 'units-'));
   writeFileSync(join(units, 'agent-tracking-brief.timer'), timer('08:00'));
   writeFileSync(join(units, 'agent-tracking-dispatch.timer'), timer('01:00'));
+  writeFileSync(join(units, 'agent-tracking-jira.timer'), '[Timer]\nOnCalendar=*:0/5\n');
   assert.deepEqual(staleTimers(parseConfig(example), units), [
     'the standup timer is not installed, the settings file says 15:30: run scheduler/install.sh',
     'the dispatch timer fires at 01:00, the settings file says 02:00: run scheduler/install.sh',
+    'the jira timer fires every 5 minutes, the settings file says 10: run scheduler/install.sh',
   ]);
+  writeFileSync(join(units, 'agent-tracking-jira.timer'), '[Timer]\nOnCalendar=*:0/10\n');
+  assert.equal(staleTimers(parseConfig(example), units).length, 2);
+});
+
+test('a jira line gives a project its Jira project, and a project without one is not mirrored', () => {
+  const c = parseConfig(`${example}\nacme/api 2\nproject assistant 0\n  acme/svc\n  acme/front\nacme/portal 1\njira api API\njira assistant AS2\n`);
+  assert.deepEqual(c.problems, []);
+  assert.deepEqual(c.projects.map(p => [p.name, p.jira]), [['api', 'API'], ['assistant', 'AS2'], ['portal', undefined]]);
+  assert.match(describe(c).at(-2), /^Jira mirror: every 10 minutes, api into API, assistant into AS2; not mirrored: portal$/);
+  const bad = parseConfig(`${example}\nacme/api 2\njira api API\njira api API2\njira shop SHOP\njira api\njira api lower\n`);
+  assert.deepEqual(bad.problems, [
+    '"jira api": a jira line is "jira <project> <KEY>", the project\'s name as it is in its line and the key of its Jira project',
+    '"jira api lower": a jira line is "jira <project> <KEY>", the project\'s name as it is in its line and the key of its Jira project',
+    'jira api: listed twice',
+    'jira shop: no project of that name is listed',
+  ]);
+  assert.equal(parseConfig(example.replace(/^jira-every .*$/m, 'jira-every 60')).problems[0], 'jira-every: "60" is not a value it takes');
 });
 
 test('every timer in the kit takes its time from install.sh', () => {
@@ -96,4 +117,6 @@ test('every timer in the kit takes its time from install.sh', () => {
     const unit = readFileSync(new URL(`../scheduler/agent-tracking-${t}.timer`, import.meta.url), 'utf8');
     assert.match(unit, /^OnCalendar=Mon\.\.Fri \*-\*-\* %AT%:00 Europe\/Kyiv$/m);
   }
+  // The Jira mirror runs every so many minutes, on every day.
+  assert.match(readFileSync(new URL('../scheduler/agent-tracking-jira.timer', import.meta.url), 'utf8'), /^OnCalendar=\*:0\/%AT%$/m);
 });

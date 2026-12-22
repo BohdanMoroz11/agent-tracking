@@ -17,7 +17,6 @@
 // The section is written once, to be reworded or translated by hand; a later run finds
 // the rules file through it, so the option is needed only the first time. The pull
 // request link check is not installed there: it would warn on everyone's pull requests.
-// The Jira mirror is, and the JIRA_MIRROR_ASSIGNEE repo variable keeps it to the user's issues.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,14 +25,15 @@ const KIT = dirname(fileURLToPath(import.meta.url));
 const START = '<!-- agent-tracking:start';
 const END = '<!-- agent-tracking:end -->';
 export const PROJECT_HEADING = '## Work tracking in this repo';
-// Workflows an older install wrote that the kit no longer ships. The daily
-// digest became the morning brief, which runs on the devbox (brief/).
-const OBSOLETE_WORKFLOWS = ['tracking-digest.yml'];
+// Workflows an older install wrote that the kit no longer ships. The daily digest
+// became the morning brief, and the Jira mirror moved to the devbox too (jira-sync/):
+// its repo secrets (JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN) and variable
+// (JIRA_PROJECT_KEY) can be deleted from the repo.
+const OBSOLETE_WORKFLOWS = ['tracking-digest.yml', 'tracking-jira-sync.yml'];
 // In a shared repo the link check is left out: it would warn on other people's pull
 // requests. Closing clears only the kit's own state labels and Waiting line, which
-// nobody else's issue has, and the Jira mirror takes only the issues assigned to the
-// login in the JIRA_MIRROR_ASSIGNEE repo variable.
-const SHARED_WORKFLOWS = ['tracking-on-close.yml', 'tracking-jira-sync.yml'];
+// nobody else's issue has.
+const SHARED_WORKFLOWS = ['tracking-on-close.yml'];
 const POINTER = /<!-- agent-tracking:pointer (\S+)/;
 
 // A text without its indentation and blank lines: what the repo's formatter may change.
@@ -143,9 +143,6 @@ function main() {
   said(relative(target, agents) || 'AGENTS.md', before, after);
   if (rules.includes('TODO-KEY') || /`p[12]`: TODO/.test(rules)) {
     console.log(`\nfill in "${PROJECT_HEADING}" in ${rulesFile ?? 'AGENTS.md'}: the Jira key and the p1/p2 wording`);
-  }
-  if (rulesFile) {
-    console.log('\nbefore the Jira mirror is switched on here, set the JIRA_MIRROR_ASSIGNEE repo variable to your GitHub login, so that only the issues assigned to you are mirrored');
   }
   if (rulesFile && /TODO \(/.test(`${after}${rules}`)) {
     console.log(`fill in the TODOs at the start of ${rulesFile} and in the "Work tracking: read this first" section of AGENTS.md: whose work the rules are for, and who else works in the repo`);

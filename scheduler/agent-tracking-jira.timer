@@ -1,0 +1,13 @@
+[Unit]
+Description=agent-tracking: the Jira mirror, every %AT% minutes
+
+[Timer]
+# Every day, weekends included: the mirror only copies what changed on GitHub. The
+# minutes are `jira-every` in the settings file, written here by scheduler/install.sh.
+OnCalendar=*:0/%AT%
+# If the devbox was off, run as soon as it is back: the pass reads everything that
+# changed since the last one.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

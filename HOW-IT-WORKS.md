@@ -10,10 +10,10 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
                                      ▼
                             GitHub issues (the source of truth)
                   ┌──────────────────┴────────────────────┐
-      issue event │                                       │ read, check, comment
-                  ▼                                       │
-   tracking-jira-sync.yml, tracking-on-close.yml     morning brief ◄── devbox timer, 08:00 Kyiv, workdays
-   (GitHub Actions)                                  (devbox: a Claude session per active project)
+     read what    │                                       │ read, check, comment
+     changed      ▼                                       │
+   Jira mirror ◄── devbox timer, every 10 minutes    morning brief ◄── devbox timer, 08:00 Kyiv, workdays
+   (devbox: a script, no session)                    (devbox: a Claude session per active project)
                   │                                       │
                   ▼                                       ▼
          Jira (one project per project,          Telegram (one message, all projects,
@@ -33,7 +33,7 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
 | Piece | Lives in | Started by | Needs |
 | --- | --- | --- | --- |
 | Rules for agents | each repo's `AGENTS.md`, between the `agent-tracking` markers, plus its own "Work tracking in this repo" section. In a repo shared with other people, a file of their own that the start of `AGENTS.md` points to ([below](#a-repo-shared-with-other-people)) | read by every agent at session start | nothing |
-| Jira mirror | `jira-sync/` here; `.github/workflows/tracking-jira-sync.yml` in each repo | every issue event (opened, edited, labeled, assigned, closed…), or by hand for `discover` / `backfill` | secrets `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`; variable `JIRA_PROJECT_KEY` (unset = off); in a shared repo, variable `JIRA_MIRROR_ASSIGNEE` (the login whose issues are mirrored; unset = all) |
+| Jira mirror | `jira-sync/` here, run on the devbox | the devbox timer, every 10 minutes, every day | the settings file (`jira-every`, and a `jira <project> <KEY>` line per project); `~/.config/agent-tracking/jira.env` (the Jira site, email and API token) |
 | Cleanup on close | `.github/workflows/tracking-on-close.yml` in each repo | an issue closing | nothing |
 | Morning brief | `brief/` here, run on the devbox | the devbox timer, 08:00 Kyiv, Monday to Friday | `claude` logged in; the settings file `~/.config/agent-tracking/config`; `~/.config/agent-tracking/telegram.env`; a checkout of each repo |
 | Unattended runs | `dispatch/` here, run on the devbox | the devbox timer, 02:00 Kyiv, Monday to Friday | the same as the brief |
@@ -41,7 +41,7 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
 | PR ↔ issue check | `.github/workflows/tracking-issue-link.yml` in each repo | every PR | nothing; it only warns, never fails |
 | Labels | `labels.tsv` here, plus each repo's `.github/tracking-labels.tsv` | `labels.sh`, by hand | `gh` |
 
-The Jira sync runs from the moving `v1` tag of this repo, so a fix to it reaches every project once the tag moves. The brief and the unattended runs run from this checkout on the devbox, so a change to them lands with `git pull`. Templates (workflows, the AGENTS.md block) are copied into each repo by `install.mjs` and need a re-install and a PR per repo. A re-install keeps what a repo made of them: an action the repo pinned to a commit stays pinned, and a workflow or a rules block that differs from the kit's only in indentation (the repo's formatter) is left as it is. Anything else written inside the rules block is replaced, so a repo's own rules go into its "Work tracking in this repo" section.
+The brief, the standup digest, the unattended runs and the Jira mirror all run from this checkout on the devbox, so a change to them lands with `git pull`. Templates (workflows, the AGENTS.md block) are copied into each repo by `install.mjs` and need a re-install and a PR per repo. A re-install keeps what a repo made of them: an action the repo pinned to a commit stays pinned, and a workflow or a rules block that differs from the kit's only in indentation (the repo's formatter) is left as it is. Anything else written inside the rules block is replaced, so a repo's own rules go into its "Work tracking in this repo" section.
 
 ## Whose work
 
@@ -62,7 +62,7 @@ A project is usually one repo. One whose parts are separate repos (a frontend in
 - **One section in the brief**, written by one session that starts in the first repo's checkout and can read the others (`claude --add-dir`). The material has a part for each repo, and an issue is written with its repo's short name, `web-front#12`, which the Telegram message links to the right repo.
 - **One line in the standup digest**, with the same `web-front#12` form.
 - **One daily limit for the unattended runs** and one place in the order. Each run works in the repo its issue is in, and is recorded with that repo. With `orca off` its worktree is `<runs-worktrees>/<project>/<repo>/<issue>`.
-- **One Jira project.** Each repo's mirror is given the same `JIRA_PROJECT_KEY`. A Jira issue ends its title with its repo and number, `(web-front#12)`, and carries the labels `gh-12` and `repo-web-front`, so the #12 of one repo is never taken for the #12 of another.
+- **One Jira project.** The project's `jira` line in the settings file names it, for all its repos. A Jira issue ends its title with its repo and number, `(web-front#12)`, and carries the labels `gh-12` and `repo-web-front`, so the #12 of one repo is never taken for the #12 of another.
 - **State is kept under the project's name** (`~/.local/state/agent-tracking/brief/<project>/`, `…/dispatch/<project>/`). A project of one repo is named after its repo, so nothing moves for it.
 
 The settings file holds nothing else about a repo. How each is checked, released and deployed, and who else works in it, is written in that repo's own `AGENTS.md`, where the agents working in it read it.
@@ -74,7 +74,7 @@ GitHub closes the issue a pull request fixes (`Fixes #12`) only when the merge i
 So the brief, the standup digest and the night runs each begin by closing those (`merged.mjs`), with the user's own token:
 
 - **Which:** an open issue assigned to the user, in a repo of the project, that a pull request of the user's merged in the last 14 days says it fixes. `Refs` closes nothing.
-- **How:** a comment that names the pull request and the branch it went into, then the close. The repo's cleanup and Jira workflows follow as for any close.
+- **How:** a comment that names the pull request and the branch it went into, then the close. The repo's cleanup workflow and the Jira mirror follow as for any close.
 - **Not again:** an issue that was closed after the merge and is open again was reopened for a reason, and stays open.
 - **Not yet:** a pull request merged into the branch of another open pull request closes nothing until that one is merged.
 - **When:** at the next of the three, so within hours of the merge. `node dispatch/dispatch.mjs` says what it would close and closes nothing.
@@ -87,9 +87,9 @@ What "merged" means for the work (on a test server, in production) is each repo'
 
 - writes the rules, with the repo's own "Work tracking in this repo" section, into `AGENTS.tracking.md`, under a short part on what a shared repo means (leave other people's issues, pull requests, branches and labels as they are);
 - adds one section at the **start** of `AGENTS.md`, before its first section, that says whose work the rules are for and points to the file. It is written once and never rewritten, so it can be reworded or put into the language of the file. A later `install.mjs <repo>` finds the rules file through it;
-- installs the cleanup-on-close workflow and the Jira mirror, and leaves out the pull request link check, which would warn on everybody's pull requests. The cleanup acts only on the kit's own state labels and Waiting line.
+- installs only the cleanup-on-close workflow, which acts only on the kit's own state labels and Waiting line. The pull request link check is left out: it would warn on everybody's pull requests.
 
-**The Jira mirror there takes only the user's issues.** The `JIRA_MIRROR_ASSIGNEE` repo variable names a GitHub login (a workflow in GitHub Actions has no account of the user's to ask), and an issue is mirrored from the moment it is assigned to that login. An issue of anybody else's is skipped before Jira is asked anything. One that was mirrored and is then handed to somebody else keeps its Jira issue up to date, so that it still closes. Set the variable before `JIRA_PROJECT_KEY`: with the key alone, every issue in the repo is mirrored.
+The Jira mirror needs nothing in the repo, so a shared repo is mirrored like any other: the user's issues only, as everywhere ([The Jira mirror](#the-jira-mirror)).
 
 `labels.sh` adds the kit's labels and deletes none.
 
@@ -136,10 +136,12 @@ Everything the brief and the unattended runs decide with is in `~/.config/agent-
 | `runs-hours 2` | a run is stopped after this many hours |
 | `runs-permission-mode auto` | the Claude Code permission mode of a run |
 | `runs-worktrees ~/…` | where the runs' worktrees go when `orca` is `off` |
+| `jira-every 10` | the minutes between two passes of the Jira mirror (1 to 59), on every day |
 | `owner/name 2 [checkout] [title]` | a project of one repo and its runs a day (0: none; the brief still covers it). **The order of these lines is the projects' priority.** Checkout defaults to `~/projects/<name>` |
 | `project name 2 [title]`, then `  owner/name [checkout]` on indented lines | a [project of several repos](#a-project-of-several-repos): its name, its runs a day, and a line for each repo, the one its sessions start in first |
+| `jira name KEY` | the Jira project the project's issues are mirrored into ([The Jira mirror](#the-jira-mirror)). A project with no such line is not mirrored |
 
-The file is read at each start, so an edit applies from the next one. The times are the exception: systemd reads a timer's time when it is installed, so `scheduler/install.sh` writes the three times into the timers, and a changed time applies once it has run again. A file with a missing setting, a misspelt one, a project without its number or without a repo, or a repo listed twice is not used at all: the brief or the runs fail and say which line, and the failure alert goes out. To check an edit:
+The file is read at each start, so an edit applies from the next one. The times are the exception: systemd reads a timer's time when it is installed, so `scheduler/install.sh` writes the times (and the mirror's minutes) into the timers, and a changed time applies once it has run again. A file with a missing setting, a misspelt one, a project without its number or without a repo, or a repo listed twice is not used at all: the brief or the runs fail and say which line, and the failure alert goes out. To check an edit:
 
 ```bash
 node ~/projects/agent-tracking/dispatch/dispatch.mjs
@@ -203,13 +205,28 @@ Worktrees are removed once their issue is closed. Until then the worktree is als
    - **Nothing for one project:** it was quiet (the journal says `skipped`), or it isn't in the settings file.
    - **A brief that says nothing is yours, or runs that never start:** the issues are assigned to nobody ([Whose work](#whose-work)). `node dispatch/dispatch.mjs` prints the account it takes work for and the issues it leaves out.
 
+## The Jira mirror
+
+A timer on the devbox runs `jira-sync/jira-sync.mjs` every `jira-every` minutes, on every day. It is a script, with no Claude session. It works the same way for every project, so no repo holds a workflow, a secret or a variable for it:
+
+1. **What it reads.** For each repo of each project that has a `jira` line in the settings file: the issues that changed since its last pass (the first time, every open issue).
+2. **Whose issues.** The user's: the ones assigned to them ([Whose work](#whose-work)). Somebody else's issue is skipped before Jira is asked anything. An issue that was mirrored and is then handed on, or unassigned, keeps its Jira issue up to date, so that it still closes.
+3. **What it writes.** The Jira issue is overwritten from the GitHub one: title (ending with the repo and number, `(web-front#12)`), description, labels (with `gh-12` and `repo-web-front`), type (`bug` → Bug, `feature` → Story, else Task), status (`now` → In Progress, `blocked` → Blocked, closed → Done, else To Do) and priority (`p1`–`p3` → High, Medium, Low). A new Jira issue is assigned to the token's owner; an assignee changed in Jira is kept.
+4. **How it finds the Jira issue again.** Through the comment it leaves on the GitHub issue, `Mirrored to Jira as KEY`. The comment is made with the user's own account.
+5. **When it fails.** One issue failing does not stop the others, and the pass is repeated for that repo next time. The first failing pass sends the Telegram alert; the ones after it only log, until it works again.
+
+Jira is reached with `~/.config/agent-tracking/jira.env` on the devbox: the site, the email and the API token. With the devbox off, Jira waits, and the first pass afterwards catches up.
+
+`node jira-sync/jira-sync.mjs --dry` says what a pass would do and writes nothing. `--check` verifies each Jira project (types, statuses, priorities, permissions). `--all` reads every open issue instead of only what changed. `--repo <project>` keeps it to one project.
+
 ## When Jira looks wrong
 
-- **Nothing syncs:** `JIRA_PROJECT_KEY` is unset on the repo, or the run failed. Check `gh run list --workflow tracking-jira-sync.yml`.
-- **One issue is missing, in a shared repo:** it is not assigned to the login in `JIRA_MIRROR_ASSIGNEE`. The run's log says `skipped: not assigned to …`.
-- **A Jira edit disappeared:** that is by design. The mirror is one way, and the next GitHub event overwrites the Jira issue. Only a Jira assignee is kept.
+- **Nothing syncs:** the project has no `jira` line in the settings file (`node dispatch/dispatch.mjs` prints which projects are mirrored), `jira.env` is missing, or the passes fail: `journalctl --user -u agent-tracking-jira.service -n 30 -o cat`.
+- **One issue is missing:** it is not assigned to the user. Assign it, and the next pass takes it.
+- **Jira is a few minutes behind:** that is the timer. `systemctl --user start agent-tracking-jira.service` runs a pass now.
+- **A Jira edit disappeared:** that is by design. The mirror is one way, and the next change on GitHub overwrites the Jira issue. Only a Jira assignee is kept.
 - **A duplicate Jira issue:** someone deleted the `Mirrored to Jira as KEY` comment on the GitHub issue. Restore it, or delete the newer Jira issue.
-- **Project settings:** run `discover` (RUNBOOK step 4). It lists exactly what the Jira project is missing.
+- **Project settings:** run `node jira-sync/jira-sync.mjs --check`. It lists exactly what the Jira project is missing.
 
 ## Rules worth knowing
 
