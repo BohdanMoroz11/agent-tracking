@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isAssignedTo, jiraLabel, mapIssue as map, passRepo, pickTwin, repoLabel, syncOne, toAdf, TWIN_MARK } from '../jira-sync/jira-sync.mjs';
+import { alertsNow, isAssignedTo, jiraLabel, mapIssue as map, passRepo, pickTwin, repoLabel, syncOne, toAdf, TWIN_MARK } from '../jira-sync/jira-sync.mjs';
 
 const mapIssue = gh => map(gh, 'o/r');
 
@@ -179,4 +179,8 @@ test('one issue failing does not stop the pass, and is named', async () => {
   to.jira = async (method, path, body) => { if (body?.fields?.labels?.includes('gh-1')) throw new Error('Jira POST /rest/api/3/issue → 500: boom'); return jira(method, path, body); };
   const done = await passRepo(to, null);
   assert.deepEqual([done.created, done.failed], [1, ['front#1: Jira POST /rest/api/3/issue → 500: boom']]);
+});
+
+test('the alert goes out when two passes in a row failed, and only then', () => {
+  assert.deepEqual([0, 1, 2, 3].map(alertsNow), [false, true, false, false]);
 });
