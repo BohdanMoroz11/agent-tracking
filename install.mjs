@@ -15,9 +15,9 @@
 // are only for the user's work. With --rules-file they go into a file of their own,
 // and AGENTS.md gets a short section at its start that says who should read that file.
 // The section is written once, to be reworded or translated by hand; a later run finds
-// the rules file through it, so the option is needed only the first time. The pull
-// request link check is not installed there: it would warn on everyone's pull requests.
-// The Jira mirror is, and the JIRA_MIRROR_ASSIGNEE repo variable keeps it to the user's issues.
+// the rules file through it, so the option is needed only the first time. Only the
+// cleanup-on-close workflow is installed there: the link check would warn on everyone's
+// pull requests, and the Jira mirror needs the user's Jira token as a secret of the repo.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,10 +30,14 @@ export const PROJECT_HEADING = '## Work tracking in this repo';
 // digest became the morning brief, which runs on the devbox (brief/).
 const OBSOLETE_WORKFLOWS = ['tracking-digest.yml'];
 // In a shared repo the link check is left out: it would warn on other people's pull
-// requests. Closing clears only the kit's own state labels and Waiting line, which
-// nobody else's issue has, and the Jira mirror takes only the issues assigned to the
-// login in the JIRA_MIRROR_ASSIGNEE repo variable.
-const SHARED_WORKFLOWS = ['tracking-on-close.yml', 'tracking-jira-sync.yml'];
+// requests. So is the Jira mirror: it needs the user's own Jira token as a secret of
+// the repo, where everyone who can push a branch could use it. Closing clears only the
+// kit's own state labels and Waiting line, which nobody else's issue has.
+const SHARED_WORKFLOWS = ['tracking-on-close.yml'];
+const LEFT_OUT = {
+  'tracking-issue-link.yml': 'it would warn on other people\'s pull requests',
+  'tracking-jira-sync.yml': 'it needs your Jira token as a secret of a repo you share',
+};
 const POINTER = /<!-- agent-tracking:pointer (\S+)/;
 
 // A text without its indentation and blank lines: what the repo's formatter may change.
@@ -112,7 +116,7 @@ function main() {
   const wfDir = join(target, '.github', 'workflows');
   mkdirSync(wfDir, { recursive: true });
   for (const f of readdirSync(join(KIT, 'templates', 'workflows'))) {
-    if (rulesFile && !SHARED_WORKFLOWS.includes(f)) { console.log(`left out .github/workflows/${f} (it would act on other people's work in a shared repo)`); continue; }
+    if (rulesFile && !SHARED_WORKFLOWS.includes(f)) { console.log(`left out .github/workflows/${f} (${LEFT_OUT[f] ?? 'not for a shared repo'})`); continue; }
     const was = existsSync(join(wfDir, f)) ? readFileSync(join(wfDir, f), 'utf8') : null;
     const is = applyWorkflow(readFileSync(join(KIT, 'templates', 'workflows', f), 'utf8'), was);
     writeFileSync(join(wfDir, f), is);
@@ -143,9 +147,6 @@ function main() {
   said(relative(target, agents) || 'AGENTS.md', before, after);
   if (rules.includes('TODO-KEY') || /`p[12]`: TODO/.test(rules)) {
     console.log(`\nfill in "${PROJECT_HEADING}" in ${rulesFile ?? 'AGENTS.md'}: the Jira key and the p1/p2 wording`);
-  }
-  if (rulesFile) {
-    console.log('\nbefore the Jira mirror is switched on here, set the JIRA_MIRROR_ASSIGNEE repo variable to your GitHub login, so that only the issues assigned to you are mirrored');
   }
   if (rulesFile && /TODO \(/.test(`${after}${rules}`)) {
     console.log(`fill in the TODOs at the start of ${rulesFile} and in the "Work tracking: read this first" section of AGENTS.md: whose work the rules are for, and who else works in the repo`);

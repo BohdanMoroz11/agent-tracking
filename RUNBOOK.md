@@ -101,7 +101,7 @@ gh workflow run tracking-jira-sync.yml --repo $REPO -f mode=backfill -f dry_run=
 
 From now on, every issue change syncs on its own. New Jira issues are assigned to the token's owner; set the `JIRA_ASSIGNEE_ACCOUNT_ID` variable to assign them to someone else.
 
-The repos of a [project of several repos](#a-project-of-several-repos) take the same key. In a [repo shared with other people](#a-repo-shared-with-other-people), set `JIRA_MIRROR_ASSIGNEE` first.
+The repos of a [project of several repos](#a-project-of-several-repos) take the same key. A [repo shared with other people](#a-repo-shared-with-other-people) gets no mirror.
 
 ### 5. Morning brief and unattended runs
 
@@ -145,7 +145,7 @@ A project that was one repo and is renamed by this (its `project` name differs f
 
 ## A repo shared with other people
 
-For a repo where a team works and tracks its work its own way, and only the user's part follows this kit ([how it works](HOW-IT-WORKS.md#a-repo-shared-with-other-people)). Agree it with the team first: it adds a section to their `AGENTS.md`, two workflows and some labels.
+For a repo where a team works and tracks its work its own way, and only the user's part follows this kit ([how it works](HOW-IT-WORKS.md#a-repo-shared-with-other-people)). Agree it with the team first: it adds a section to their `AGENTS.md`, one workflow and some labels.
 
 ```bash
 node ~/projects/agent-tracking/install.mjs $DIR --rules-file AGENTS.tracking.md
@@ -156,14 +156,7 @@ node ~/projects/agent-tracking/install.mjs $DIR --rules-file AGENTS.tracking.md
 
 - **The section at the start of `AGENTS.md`** ("Work tracking: read this first"): fill in whose work the rules are for, and put it into the language of the file. It is never rewritten, only the comment line above it has to stay.
 - **`AGENTS.tracking.md`:** fill in the part on the shared repo (who else works here and where their work is tracked) and "Work tracking in this repo". The repo's own rules, its checks, its branches, how it is released, go there or stay in `AGENTS.md`; none of it goes into the settings file.
-- **No pull request check** is installed: it would warn on everybody's pull requests.
-- **The Jira mirror** is installed and does nothing until its variables are set. Before [step 4](#4-jira-sync), name whose issues it mirrors, and only then set the key:
-
-  ```bash
-  gh variable set JIRA_MIRROR_ASSIGNEE --repo $REPO --body "$(gh api user --jq .login)"
-  ```
-
-  Only the issues assigned to that login reach Jira. With the key set and this variable missing, everybody's issues would be mirrored. The dry-run backfill of step 4 shows which issues it takes.
+- **No pull request check and no Jira mirror** are installed. The check would warn on everybody's pull requests. The mirror needs your Jira token as a secret of the repo, where everyone who can push could use it: put an issue that has to be seen in Jira into a repo of your own.
 - **Updating later** is `node install.mjs $DIR` with no option: it finds the rules file through the section in `AGENTS.md`.
 
 Only the issues assigned to the user are theirs there, so an issue the team opens is never picked up by a run, and shows in the brief's "Besides yours" lines until somebody has it.
@@ -214,7 +207,7 @@ A project installed before the gates existed has no gate labels, and its issues 
 
 ## Troubleshooting
 
-- **Issue events don't sync:** `JIRA_PROJECT_KEY` is not set on the repo. In a shared repo, the issue is not assigned to the login in `JIRA_MIRROR_ASSIGNEE` (the run's log says `skipped`).
+- **Issue events don't sync:** `JIRA_PROJECT_KEY` is not set on the repo. A shared repo has no mirror.
 - **`no transition to "Blocked"`:** the Jira workflow lacks the status, or has no transition to it. See step 1.
 - **`Jira refused the priority field`:** Priority is not on that issue type's layout. The sync carries on without it.
 - **A duplicate Jira issue:** each GitHub issue gets a `Mirrored to Jira as KEY` comment, and the sync follows it. Deleting that comment makes the next event create a second issue.

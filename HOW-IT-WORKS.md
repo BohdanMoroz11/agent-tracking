@@ -33,7 +33,7 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
 | Piece | Lives in | Started by | Needs |
 | --- | --- | --- | --- |
 | Rules for agents | each repo's `AGENTS.md`, between the `agent-tracking` markers, plus its own "Work tracking in this repo" section. In a repo shared with other people, a file of their own that the start of `AGENTS.md` points to ([below](#a-repo-shared-with-other-people)) | read by every agent at session start | nothing |
-| Jira mirror | `jira-sync/` here; `.github/workflows/tracking-jira-sync.yml` in each repo | every issue event (opened, edited, labeled, assigned, closed…), or by hand for `discover` / `backfill` | secrets `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`; variable `JIRA_PROJECT_KEY` (unset = off); in a shared repo, variable `JIRA_MIRROR_ASSIGNEE` (the login whose issues are mirrored; unset = all) |
+| Jira mirror | `jira-sync/` here; `.github/workflows/tracking-jira-sync.yml` in each repo | every issue event (opened, edited, labeled, assigned, closed…), or by hand for `discover` / `backfill` | secrets `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`; variable `JIRA_PROJECT_KEY` (unset = off); variable `JIRA_MIRROR_ASSIGNEE` (optional: only the issues assigned to this login are mirrored) |
 | Cleanup on close | `.github/workflows/tracking-on-close.yml` in each repo | an issue closing | nothing |
 | Morning brief | `brief/` here, run on the devbox | the devbox timer, 08:00 Kyiv, Monday to Friday | `claude` logged in; the settings file `~/.config/agent-tracking/config`; `~/.config/agent-tracking/telegram.env`; a checkout of each repo |
 | Unattended runs | `dispatch/` here, run on the devbox | the devbox timer, 02:00 Kyiv, Monday to Friday | the same as the brief |
@@ -87,9 +87,9 @@ What "merged" means for the work (on a test server, in production) is each repo'
 
 - writes the rules, with the repo's own "Work tracking in this repo" section, into `AGENTS.tracking.md`, under a short part on what a shared repo means (leave other people's issues, pull requests, branches and labels as they are);
 - adds one section at the **start** of `AGENTS.md`, before its first section, that says whose work the rules are for and points to the file. It is written once and never rewritten, so it can be reworded or put into the language of the file. A later `install.mjs <repo>` finds the rules file through it;
-- installs the cleanup-on-close workflow and the Jira mirror, and leaves out the pull request link check, which would warn on everybody's pull requests. The cleanup acts only on the kit's own state labels and Waiting line.
+- installs only the cleanup-on-close workflow, which acts only on the kit's own state labels and Waiting line. The pull request link check is left out: it would warn on everybody's pull requests.
 
-**The Jira mirror there takes only the user's issues.** The `JIRA_MIRROR_ASSIGNEE` repo variable names a GitHub login (a workflow in GitHub Actions has no account of the user's to ask), and an issue is mirrored from the moment it is assigned to that login. An issue of anybody else's is skipped before Jira is asked anything. One that was mirrored and is then handed to somebody else keeps its Jira issue up to date, so that it still closes. Set the variable before `JIRA_PROJECT_KEY`: with the key alone, every issue in the repo is mirrored.
+**No Jira mirror there.** The mirror runs in GitHub Actions with the user's own Jira token as a secret of the repo, and everyone who can push a branch to a repo can use its secrets. So a shared repo's issues are not mirrored. In a project of several repos, work that has to be seen in Jira gets its issue in a repo of the user's own. (The mirror can be limited to the issues assigned to one login, with the `JIRA_MIRROR_ASSIGNEE` repo variable, for a team that agrees to hold the secret; the workflow is then copied in by hand.)
 
 `labels.sh` adds the kit's labels and deletes none.
 
@@ -206,7 +206,7 @@ Worktrees are removed once their issue is closed. Until then the worktree is als
 ## When Jira looks wrong
 
 - **Nothing syncs:** `JIRA_PROJECT_KEY` is unset on the repo, or the run failed. Check `gh run list --workflow tracking-jira-sync.yml`.
-- **One issue is missing, in a shared repo:** it is not assigned to the login in `JIRA_MIRROR_ASSIGNEE`. The run's log says `skipped: not assigned to …`.
+- **One issue is missing, in a repo with `JIRA_MIRROR_ASSIGNEE` set:** it is not assigned to that login. The run's log says `skipped: not assigned to …`. A repo shared with other people has no mirror at all.
 - **A Jira edit disappeared:** that is by design. The mirror is one way, and the next GitHub event overwrites the Jira issue. Only a Jira assignee is kept.
 - **A duplicate Jira issue:** someone deleted the `Mirrored to Jira as KEY` comment on the GitHub issue. Restore it, or delete the newer Jira issue.
 - **Project settings:** run `discover` (RUNBOOK step 4). It lists exactly what the Jira project is missing.
