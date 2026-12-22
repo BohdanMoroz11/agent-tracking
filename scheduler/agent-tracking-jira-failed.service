@@ -1,0 +1,7 @@
+[Unit]
+Description=agent-tracking: alert on Telegram that the Jira mirror failed
+
+[Service]
+Type=oneshot
+# Installed by scheduler/install.sh, which fills in the kit's path.
+ExecStart=%KIT%/scheduler/notify-failure.sh agent-tracking-jira.service "the Jira mirror failed; Jira is behind GitHub until it works again (no further alert while it stays down)"

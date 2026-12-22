@@ -35,6 +35,7 @@ const SETTINGS = {
   'runs-hours': ['runs', 'hours', count(1)],
   'runs-permission-mode': ['runs', 'permissionMode', word],
   'runs-worktrees': ['runs', 'worktrees', v => (v ? home(v) : undefined)],
+  'jira-every': ['jira', 'every', v => (count(1)(v) < 60 ? Number(v) : undefined)],
 };
 
 // A repo of a project: where its issues are, and where it is checked out.
@@ -50,7 +51,8 @@ const repoOf = (key, checkout) => {
 // checkout }`. Most have one repo. The project's own `repo` and `checkout` are its
 // first repo's: where its sessions run and where a bare `#12` points.
 export function parseConfig(text) {
-  const config = { use: {}, brief: {}, standup: {}, runs: {}, projects: [], problems: [] };
+  const config = { use: {}, brief: {}, standup: {}, runs: {}, jira: {}, projects: [], problems: [] };
+  const jiraKeys = []; // `jira <project> <KEY>` lines, matched to their projects once all are read
   let group = null; // the `project` line that the indented repos below it belong to
   for (const raw of text.split('\n')) {
     const line = raw.replace(/#.*/, '').trim();
@@ -70,6 +72,10 @@ export function parseConfig(text) {
       if (!name || !/^[\w.-]+$/.test(name)) config.problems.push(`"${line}": a project line is "project <name> <runs a day> [title]", the name without spaces or slashes`);
       else if (count(0)(runs ?? '') === undefined) config.problems.push(`project ${name}: the runs a day must be a number after the name (0 for none), like "project ${name} 2"`);
       else config.projects.push(group);
+    } else if (key === 'jira') {
+      const [name, jiraKey, ...more] = rest;
+      if (!name || !/^[A-Z][A-Z0-9]*$/.test(jiraKey ?? '') || more.length) config.problems.push(`"${line}": a jira line is "jira <project> <KEY>", the project's name as it is in its line and the key of its Jira project`);
+      else jiraKeys.push([name, jiraKey]);
     } else if (key.includes('/')) {
       const [runs, checkout, ...title] = rest;
       const name = key.split('/')[1];
@@ -81,7 +87,7 @@ export function parseConfig(text) {
       if (value === undefined) config.problems.push(`${key}: "${rest.join(' ')}" is not a value it takes`);
       else config[section][field] = value;
     } else {
-      config.problems.push(`"${line}": not a setting (${Object.keys(SETTINGS).join(', ')}) and not a project (owner/name, or a "project" line with its repos indented below it)`);
+      config.problems.push(`"${line}": not a setting (${Object.keys(SETTINGS).join(', ')}) and not a project (owner/name, or a "project" line with its repos indented below it) or a "jira <project> <KEY>" line`);
     }
   }
   for (const [key, [section, field]] of Object.entries(SETTINGS)) {
@@ -96,6 +102,12 @@ export function parseConfig(text) {
       seen.add(id);
     }
     Object.assign(p, { repo: p.repos[0].repo, checkout: p.repos[0].checkout });
+  }
+  for (const [name, jiraKey] of jiraKeys) {
+    const p = config.projects.find(x => x.name === name);
+    if (!p) config.problems.push(`jira ${name}: no project of that name is listed`);
+    else if (p.jira) config.problems.push(`jira ${name}: listed twice`);
+    else p.jira = jiraKey;
   }
   return config;
 }
@@ -129,6 +141,7 @@ export function describe(config) {
     `brief: workdays at ${brief.at} Kyiv, model ${brief.model}`,
     `standup digest: workdays at ${standup.at} Kyiv, model ${standup.model}`,
     `runs: workdays at ${runs.at} Kyiv, model ${runs.model}, ${runs.atOnce} at once, ${runs.hours} hours each at most, permission mode ${runs.permissionMode}${use.orca ? '' : `, worktrees in ${runs.worktrees.replace(HOME, '~')}`}`,
+    `Jira mirror: every ${config.jira.every} minutes, ${projects.filter(p => p.jira).map(p => `${p.name} into ${p.jira}`).join(', ') || 'no project'}${projects.some(p => !p.jira) ? `; not mirrored: ${projects.filter(p => !p.jira).map(p => p.name).join(', ')}` : ''}`,
     `projects, first goes first: ${projects.map(p => `${p.name} (${p.runs} a day${p.repos.length > 1 ? `, in ${p.repos.map(r => r.short).join(' and ')}` : ''})`).join(', ') || 'none'}`,
   ];
 }
@@ -138,27 +151,30 @@ export function describe(config) {
 // The timers and the setting each one's time comes from. systemd reads a timer's time
 // when the timer is installed, so scheduler/install.sh writes them from this file, and
 // a changed time applies once it has run again.
-export const TIMERS = { brief: 'brief', standup: 'standup', dispatch: 'runs' };
+export const TIMERS = { brief: ['brief', 'at'], standup: ['standup', 'at'], dispatch: ['runs', 'at'], jira: ['jira', 'every'] };
 const UNITS = join(HOME, '.config/systemd/user');
 
-// The time an installed timer fires at, from its OnCalendar= line.
-export const timerTime = unit => unit.match(/^OnCalendar=.*\s(\d\d:\d\d):00\b/m)?.[1];
+// What an installed timer is set to, from its OnCalendar= line: the time it fires at,
+// or for the Jira mirror the minutes between two passes.
+export const timerTime = unit => unit.match(/^OnCalendar=.*\s(\d\d:\d\d):00\b/m)?.[1] ?? unit.match(/^OnCalendar=\*:0\/(\d+)$/m)?.[1];
 
 // The timers whose installed time is not the settings file's, in words for the user.
 export function staleTimers(config, units = UNITS) {
-  return Object.entries(TIMERS).flatMap(([timer, section]) => {
+  return Object.entries(TIMERS).flatMap(([timer, [section, field]]) => {
     const file = join(units, `agent-tracking-${timer}.timer`);
     const installed = existsSync(file) ? timerTime(readFileSync(file, 'utf8')) : undefined;
-    const want = config[section].at;
+    const want = String(config[section][field]);
     if (installed === want) return [];
-    return [`the ${timer} timer ${installed ? `fires at ${installed}` : 'is not installed'}, the settings file says ${want}: run scheduler/install.sh`];
+    const every = field === 'every';
+    return [`the ${timer} timer ${installed ? (every ? `fires every ${installed} minutes` : `fires at ${installed}`) : 'is not installed'}, the settings file says ${want}: run scheduler/install.sh`];
   });
 }
 
-// For scheduler/install.sh: a line per timer, its name and the time it fires at.
+// For scheduler/install.sh: a line per timer, its name and what it is set to (the time
+// it fires at; for the Jira mirror, the minutes between two passes).
 if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === '--times') {
   try {
     const config = loadConfig();
-    for (const [timer, section] of Object.entries(TIMERS)) console.log(`${timer} ${config[section].at}`);
+    for (const [timer, [section, field]] of Object.entries(TIMERS)) console.log(`${timer} ${config[section][field]}`);
   } catch (e) { console.error(e.message); process.exit(1); }
 }

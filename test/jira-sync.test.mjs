@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isAssignedTo, jiraLabel, mapIssue as map, pickTwin, repoLabel, syncOne, toAdf, TWIN_MARK } from '../jira-sync/jira-sync.mjs';
+import { isAssignedTo, jiraLabel, mapIssue as map, passRepo, pickTwin, repoLabel, syncOne, toAdf, TWIN_MARK } from '../jira-sync/jira-sync.mjs';
 
 const mapIssue = gh => map(gh, 'o/r');
 
@@ -82,79 +82,101 @@ test('a Jira issue mirrored before repos were labelled is still found', () => {
   assert.equal(pickTwin([{ key: 'P-1', fields: { labels: ['gh-7', 'repo-front'] } }, old], 'acme/api').key, 'P-3');
 });
 
-test('with a login set, only the issues assigned to it are mirrored', () => {
+test('an issue is the user\'s when it is assigned to them', () => {
   const mine = issue({ assignees: [{ login: 'Dana' }, { login: 'lee' }] });
   assert.equal(isAssignedTo(mine, 'dana'), true);
   assert.equal(isAssignedTo(mine, 'sam'), false);
   assert.equal(isAssignedTo(issue({ assignees: [] }), 'dana'), false);
   assert.equal(isAssignedTo(issue(), 'dana'), false);
-  assert.equal(isAssignedTo(issue(), ''), true);
 });
 
-// The whole path of one event, with GitHub and Jira answered from memory: every Jira
-// issue created or changed is kept in `jiraIssues`, every GitHub comment in `comments`.
-async function withServers(repo, { only = '', jiraIssues = [], comments = [] }, run) {
-  const calls = [];
-  const saved = { fetch: globalThis.fetch, env: { ...process.env } };
-  Object.assign(process.env, {
-    JIRA_BASE_URL: 'https://jira.test', JIRA_EMAIL: 'e', JIRA_API_TOKEN: 't', JIRA_PROJECT_KEY: 'P',
-    JIRA_ASSIGNEE_ACCOUNT_ID: 'acc', JIRA_MIRROR_ASSIGNEE: only, GITHUB_TOKEN: 'g', GITHUB_REPOSITORY: repo,
+// GitHub and Jira answered from memory, shared by every repo that mirrors into the
+// same Jira project: each Jira issue created or changed is in `jiraIssues`, each GitHub
+// comment in `comments`, each call in `calls`.
+function servers() {
+  const world = { jiraIssues: [], comments: [], calls: [], issues: {} };
+  world.to = (repo, over = {}) => ({
+    repo, key: 'P', me: 'dana', browse: 'https://jira.test', dry: false, say: () => {}, assigneeId: async () => 'acc',
+    github: {
+      all: async path => {
+        world.calls.push(`GET ${path}`);
+        if (path.endsWith('/comments')) return world.comments.filter(c => c.path === path);
+        return world.issues[repo] ?? [];
+      },
+      send: async (method, path, body) => { world.calls.push(`${method} ${path}`); world.comments.push({ path, body: body.body }); return {}; },
+    },
+    jira: async (method, path, body) => {
+      world.calls.push(`jira ${method} ${path}`);
+      if (path === '/rest/api/3/search/jql') return { issues: world.jiraIssues.filter(i => i.fields.labels.includes(body.jql.match(/"(gh-\d+)"/)[1])) };
+      if (path === '/rest/api/3/issue') {
+        const made = { key: `P-${world.jiraIssues.length + 1}`, fields: { ...body.fields, status: { name: 'To Do' } } };
+        world.jiraIssues.push(made);
+        return { key: made.key };
+      }
+      const at = world.jiraIssues.find(i => path.startsWith(`/rest/api/3/issue/${i.key}`));
+      if (path.endsWith('/transitions')) return method === 'GET' ? { transitions: [{ id: '31', to: { name: 'Done' } }] } : (at.fields.status = { name: 'Done' });
+      if (method === 'PUT') Object.assign(at.fields, body.fields);
+      return at;
+    },
+    ...over,
   });
-  const reply = body => ({ ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body });
-  globalThis.fetch = async (url, { method, body }) => {
-    const path = url.replace(/^https:\/\/[^/]+/, '').split('?')[0];
-    const sent = body ? JSON.parse(body) : null;
-    calls.push(`${method} ${path}`);
-    if (path.endsWith('/comments')) {
-      if (method === 'POST') comments.push({ repo, body: sent.body });
-      return reply(method === 'POST' ? {} : comments.filter(c => c.repo === repo));
-    }
-    if (path === '/rest/api/3/search/jql') {
-      const number = sent.jql.match(/"(gh-\d+)"/)[1];
-      return reply({ issues: jiraIssues.filter(i => i.fields.labels.includes(number)) });
-    }
-    if (path === '/rest/api/3/issue' && method === 'POST') {
-      const made = { key: `P-${jiraIssues.length + 1}`, fields: { ...sent.fields, status: { name: 'To Do' } } };
-      jiraIssues.push(made);
-      return reply({ key: made.key });
-    }
-    const at = jiraIssues.find(i => path.startsWith(`/rest/api/3/issue/${i.key}`));
-    if (at && path.endsWith('/transitions')) return reply({ transitions: [] });
-    if (at && method === 'PUT') Object.assign(at.fields, sent.fields);
-    return reply(at ?? {});
-  };
-  try {
-    await run();
-  } finally {
-    globalThis.fetch = saved.fetch;
-    for (const k of Object.keys(process.env)) if (!(k in saved.env)) delete process.env[k];
-    Object.assign(process.env, saved.env);
-  }
-  return calls;
+  return world;
 }
+const mine = (over = {}) => issue({ assignees: [{ login: 'dana' }], ...over });
 
 test('two repos mirror their own issue 7 into one Jira project as two Jira issues', async () => {
-  const state = { jiraIssues: [], comments: [] };
-  await withServers('acme/front', state, () => syncOne(issue({ title: 'Chat panel' })));
-  await withServers('acme/api', state, () => syncOne(issue({ title: 'Chat endpoint' })));
-  assert.deepEqual(state.jiraIssues.map(i => i.fields.summary), ['Chat panel (front#7)', 'Chat endpoint (api#7)']);
-  // The next event of each finds its own, by the comment left on the GitHub issue.
-  await withServers('acme/api', state, () => syncOne(issue({ title: 'Chat endpoint, renamed' })));
-  assert.deepEqual(state.jiraIssues.map(i => i.fields.summary), ['Chat panel (front#7)', 'Chat endpoint, renamed (api#7)']);
+  const w = servers();
+  assert.equal(await syncOne(mine({ title: 'Chat panel' }), w.to('acme/front')), 'created');
+  assert.equal(await syncOne(mine({ title: 'Chat endpoint' }), w.to('acme/api')), 'created');
+  assert.deepEqual(w.jiraIssues.map(i => i.fields.summary), ['Chat panel (front#7)', 'Chat endpoint (api#7)']);
+  assert.match(w.comments[1].body, /^Mirrored to Jira as \[P-2\]\(https:\/\/jira\.test\/browse\/P-2\)/);
+  // The next pass of each finds its own, by the comment left on the GitHub issue.
+  assert.equal(await syncOne(mine({ title: 'Chat endpoint, renamed' }), w.to('acme/api')), 'updated');
+  assert.deepEqual(w.jiraIssues.map(i => i.fields.summary), ['Chat panel (front#7)', 'Chat endpoint, renamed (api#7)']);
 });
 
-test('in a shared repo an issue of somebody else never reaches Jira', async () => {
-  const state = { only: 'dana', jiraIssues: [], comments: [] };
-  const calls = await withServers('acme/front', state, () => syncOne(issue({ assignees: [{ login: 'lee' }] })));
-  assert.equal(state.jiraIssues.length, 0);
-  assert.equal(calls.some(c => c.includes('/rest/api/')), false);
+test('an issue of somebody else never reaches Jira', async () => {
+  const w = servers();
+  assert.equal(await syncOne(issue({ assignees: [{ login: 'lee' }] }), w.to('acme/front')), 'skipped');
+  assert.equal(await syncOne(issue(), w.to('acme/front')), 'skipped');
+  assert.equal(w.jiraIssues.length, 0);
+  assert.equal(w.calls.some(c => c.startsWith('jira ')), false);
 });
 
-test('in a shared repo an issue is mirrored once it is assigned to the user, and stays mirrored when handed on', async () => {
-  const state = { only: 'dana', jiraIssues: [], comments: [] };
-  await withServers('acme/front', state, () => syncOne(issue({ assignees: [{ login: 'dana' }] })));
-  assert.equal(state.jiraIssues.length, 1);
-  await withServers('acme/front', state, () => syncOne(issue({ title: 'Handed on', assignees: [{ login: 'lee' }] })));
-  assert.equal(state.jiraIssues.length, 1);
-  assert.equal(state.jiraIssues[0].fields.summary, 'Handed on (front#7)');
+test('an issue is mirrored once it is assigned to the user, stays mirrored when handed on, and closes', async () => {
+  const w = servers();
+  await syncOne(mine(), w.to('acme/front'));
+  await syncOne(issue({ title: 'Handed on', assignees: [{ login: 'lee' }] }), w.to('acme/front'));
+  assert.deepEqual(w.jiraIssues.map(i => i.fields.summary), ['Handed on (front#7)']);
+  await syncOne(issue({ title: 'Handed on', state: 'closed', assignees: [] }), w.to('acme/front'));
+  assert.equal(w.jiraIssues[0].fields.status.name, 'Done');
+});
+
+test('a dry run says what it would do and writes nothing', async () => {
+  const w = servers();
+  const said = [];
+  assert.equal(await syncOne(mine(), w.to('acme/front', { dry: true, say: l => said.push(l) })), 'created');
+  assert.deepEqual([w.jiraIssues.length, w.comments.length], [0, 0]);
+  assert.match(said[0], /^front#7 → create Task "Loads vanish \(front#7\)"/);
+});
+
+test('a pass reads what changed since the last one, and every open issue the first time', async () => {
+  const w = servers();
+  w.issues['acme/front'] = [mine({ number: 1 }), issue({ number: 2 }), mine({ number: 3, pull_request: {} })];
+  const first = await passRepo(w.to('acme/front'), null);
+  assert.equal(w.calls[0], 'GET /repos/acme/front/issues?state=open&sort=created&direction=asc');
+  assert.deepEqual(first, { read: 2, created: 1, updated: 0, skipped: 1, failed: [] });
+  w.calls.length = 0;
+  await passRepo(w.to('acme/front'), '2026-12-22T10:00:00.000Z');
+  assert.equal(w.calls[0], 'GET /repos/acme/front/issues?state=all&since=2026-12-22T10:00:00.000Z&sort=updated&direction=asc');
+});
+
+test('one issue failing does not stop the pass, and is named', async () => {
+  const w = servers();
+  w.issues['acme/front'] = [mine({ number: 1 }), mine({ number: 2 })];
+  const to = w.to('acme/front');
+  const jira = to.jira;
+  to.jira = async (method, path, body) => { if (body?.fields?.labels?.includes('gh-1')) throw new Error('Jira POST /rest/api/3/issue → 500: boom'); return jira(method, path, body); };
+  const done = await passRepo(to, null);
+  assert.deepEqual([done.created, done.failed], [1, ['front#1: Jira POST /rest/api/3/issue → 500: boom']]);
 });

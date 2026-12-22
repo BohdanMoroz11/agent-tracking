@@ -63,7 +63,7 @@ It is ready for review only when it can be merged as it is: it merges into the d
 
 **Overview.** When the user asks what is going on, read the issues (`gh issue list --assignee @me --label now`, `--label blocked`) rather than any doc.
 
-**Jira mirrors GitHub** one way (`.github/workflows/tracking-jira-sync.yml`). Work only in GitHub; edits made in Jira are overwritten.
+**Jira mirrors GitHub** one way, from the user's machine, within minutes. Work only in GitHub; edits made in Jira are overwritten.
 
 ## Working with the user
 

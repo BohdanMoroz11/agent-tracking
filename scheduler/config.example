@@ -31,6 +31,13 @@ runs-hours             2       # a run is stopped after this many hours
 runs-permission-mode   auto    # the Claude Code permission mode of a run
 runs-worktrees         ~/.local/share/agent-tracking/worktrees   # with orca off: one folder per issue, under the project's name (and the repo's, in a project of several)
 
+# --- Jira mirror: your GitHub issues, copied one way into Jira. It runs here, the same
+# way for every project, and no repo holds a workflow or a secret for it. It reaches
+# Jira with ~/.config/agent-tracking/jira.env.
+jira-every             10      # minutes between two passes (1 to 59); each pass copies what changed since the last
+# Which Jira project each project goes into: a line per project, "jira <project> <KEY>",
+# after the project's own line below. A project with no such line is not mirrored.
+
 # --- Projects, highest priority first
 # The first project's runs start first, so when usage runs out the last one loses.
 # The number is how many unattended runs the project may start in a day; 0 is none.
