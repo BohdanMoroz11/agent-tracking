@@ -7,9 +7,13 @@ name: Jira sync
 # Issue events sync only once the JIRA_PROJECT_KEY repo variable is set
 # (RUNBOOK.md, step 4). A manual run can name the project itself, so the
 # project can be checked and backfilled in a dry run while the sync is off.
+#
+# In a repo shared with other people, the JIRA_MIRROR_ASSIGNEE repo variable
+# names a GitHub login, and only the issues assigned to it are mirrored. Set
+# it before JIRA_PROJECT_KEY there. Unset, every issue is mirrored.
 on:
   issues:
-    types: [opened, edited, labeled, unlabeled, closed, reopened]
+    types: [opened, edited, labeled, unlabeled, assigned, closed, reopened]
   workflow_dispatch:
     inputs:
       mode:
@@ -47,3 +51,4 @@ jobs:
           jira-api-token: ${{ secrets.JIRA_API_TOKEN }}
           jira-project-key: ${{ inputs.project_key || vars.JIRA_PROJECT_KEY }}
           jira-assignee-account-id: ${{ vars.JIRA_ASSIGNEE_ACCOUNT_ID }}
+          mirror-assignee: ${{ vars.JIRA_MIRROR_ASSIGNEE }}

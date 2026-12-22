@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyBlock, applyPointer, applyRulesFile, PROJECT_HEADING, rulesFileOf } from '../install.mjs';
+import { applyBlock, applyPointer, applyRulesFile, applyWorkflow, PROJECT_HEADING, rulesFileOf } from '../install.mjs';
 
 const block = '<!-- agent-tracking:start — x -->\n## Work tracking\nv1\n<!-- agent-tracking:end -->\n';
 const stub = `${PROJECT_HEADING}\n\nstub\n`;
@@ -49,4 +49,39 @@ test('a later install leaves a reworded pointer alone and replaces only the bloc
   assert.match(out, /Another team works here/);
   assert.match(out, /our priorities/);
   assert.equal(out.split(PROJECT_HEADING).length, 2);
+});
+
+// A workflow the repo has changed since the install wrote it.
+const workflow = 'name: Sync\non:\n  issues:\n    types: [opened]\njobs:\n  sync:\n    steps:\n      - uses: acme/sync@v1\n        with:\n          mode: event\n      - uses: actions/script@v7\n';
+const sha = 'f'.repeat(40);
+
+test('a workflow is written as the kit has it when the repo has none', () => {
+  assert.equal(applyWorkflow(workflow, null), workflow);
+});
+
+test('an action the repo pinned to a commit stays pinned, with its comment', () => {
+  const pinned = workflow.replace('acme/sync@v1', `acme/sync@${sha} # v1`);
+  assert.equal(applyWorkflow(workflow, pinned), pinned);
+  const out = applyWorkflow(workflow.replace('[opened]', '[opened, closed]').replace('script@v7', 'script@v8'), pinned);
+  assert.match(out, new RegExp(`uses: acme/sync@${sha} # v1\n`));
+  assert.match(out, /types: \[opened, closed\]/);
+  assert.match(out, /uses: actions\/script@v8\n/);
+});
+
+test('a tag the repo did not pin follows the kit', () => {
+  assert.match(applyWorkflow(workflow, workflow.replace('script@v7', 'script@v6')), /script@v7/);
+});
+
+test('a workflow that differs only in indentation is left as the repo has it', () => {
+  const indented = workflow.replace(/^ +/gm, m => m + m);
+  assert.notEqual(indented, workflow);
+  assert.equal(applyWorkflow(workflow, indented), indented);
+  assert.equal(applyWorkflow(workflow.replace('[opened]', '[opened, closed]'), indented), workflow.replace('[opened]', '[opened, closed]'));
+});
+
+test('rules that differ only in indentation are left as the repo has them', () => {
+  const nested = block.replace('v1', '- one\n  - two');
+  const formatted = applyBlock(doc, nested, stub).replace('  - two', '    - two');
+  assert.equal(applyBlock(formatted, nested, stub), formatted);
+  assert.match(applyBlock(formatted, nested.replace('two', 'three'), stub), /\n  - three\n/);
 });

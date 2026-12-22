@@ -1,7 +1,12 @@
 // One-way mirror of GitHub issues into Jira (see ../RUNBOOK.md).
 // GitHub is the source of truth; a Jira issue is found by its `gh-<number>`
-// label and overwritten from the GitHub issue on every event. Edits made in
-// Jira do not flow back.
+// and `repo-<name>` labels and overwritten from the GitHub issue on every
+// event. Edits made in Jira do not flow back.
+//
+// Several repos can mirror into one Jira project: every Jira issue carries its
+// repo in a label and in its title. In a repo shared with other people, set
+// JIRA_MIRROR_ASSIGNEE to a GitHub login and only the issues assigned to that
+// login are mirrored.
 //
 //   node jira-sync.mjs discover          # print project, types, statuses; writes nothing
 //   node jira-sync.mjs event             # sync the issue in $GITHUB_EVENT_PATH
@@ -9,7 +14,7 @@
 //   DRY_RUN=true node jira-sync.mjs …    # log what would change, write nothing
 //
 // Env: JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN, JIRA_PROJECT_KEY, JIRA_ASSIGNEE_ACCOUNT_ID (optional),
-//      GITHUB_TOKEN, GITHUB_REPOSITORY. The token is never printed.
+//      JIRA_MIRROR_ASSIGNEE (optional), GITHUB_TOKEN, GITHUB_REPOSITORY. The token is never printed.
 import { readFileSync } from 'node:fs';
 
 const env = name => {
@@ -28,19 +33,26 @@ export const PRIORITY_BY_LABEL = { p1: 'High', p2: 'Medium', p3: 'Low' }; // unl
 // Jira labels cannot contain spaces; `tenant:acme` becomes `tenant-acme`.
 export const jiraLabel = l => l.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
 
-export function mapIssue(gh) {
+// The repo's name without its owner, as it stands in a Jira title, and the Jira
+// label that says which repo an issue is from. Two repos mirrored into one Jira
+// project both have a #5; the label is what tells their Jira issues apart.
+export const shortName = repo => repo.split('/').pop();
+export const REPO_LABEL = /^repo-/;
+export const repoLabel = repo => `repo-${jiraLabel(shortName(repo))}`;
+
+export function mapIssue(gh, repo) {
   const labels = gh.labels.map(l => (typeof l === 'string' ? l : l.name));
   const type = labels.map(l => TYPE_BY_LABEL[l]).find(Boolean) ?? 'Task';
   const state =
     gh.state.toLowerCase() === 'closed'
       ? 'closed'
       : ['now', 'blocked', 'next'].find(s => labels.includes(s)) ?? 'later';
-  const jiraLabels = ['github', `gh-${gh.number}`, ...labels.map(jiraLabel).filter(Boolean)];
+  const jiraLabels = ['github', `gh-${gh.number}`, repoLabel(repo), ...labels.map(jiraLabel).filter(Boolean)];
   const reason = (gh.state_reason ?? gh.stateReason ?? '').toLowerCase();
   if (state === 'closed' && reason === 'not_planned') jiraLabels.push('not-now');
   return {
     number: gh.number,
-    summary: `${gh.title} (#${gh.number})`.slice(0, 250),
+    summary: `${gh.title.slice(0, 200)} (${shortName(repo)}#${gh.number})`,
     type,
     status: STATUS[state],
     priority: labels.map(l => PRIORITY_BY_LABEL[l]).find(Boolean) ?? null,
@@ -151,19 +163,37 @@ export const TWIN_MARK = /^Mirrored to Jira as \[([A-Z][A-Z0-9]*-\d+)\]/;
 // script leaves on the GitHub issue: GitHub reads are consistent at once, while
 // Jira search can lag a few seconds, and an issue created with labels fires
 // `opened` and `labeled` back to back. The label search is the fallback.
-async function findTwin(project, number) {
+async function markedTwin(number) {
   const comments = await githubAll(`/repos/${env('GITHUB_REPOSITORY')}/issues/${number}/comments`);
-  const mark = comments.map(c => c.body?.match(TWIN_MARK)).find(Boolean);
-  if (mark) {
-    return jira('GET', `/rest/api/3/issue/${mark[1]}?fields=summary,status,issuetype,labels,assignee,priority`);
+  return comments.map(c => c.body?.match(TWIN_MARK)).find(Boolean)?.[1] ?? null;
+}
+
+async function findTwin(project, number, marked) {
+  if (marked) {
+    return jira('GET', `/rest/api/3/issue/${marked}?fields=summary,status,issuetype,labels,assignee,priority`);
   }
   const r = await jira('POST', '/rest/api/3/search/jql', {
     jql: `project = "${project}" AND labels = "gh-${number}"`,
     fields: ['summary', 'status', 'issuetype', 'labels', 'assignee', 'priority'],
-    maxResults: 2,
+    maxResults: 20,
   });
-  return r.issues?.[0] ?? null;
+  return pickTwin(r.issues ?? [], env('GITHUB_REPOSITORY'));
 }
+
+// Of the Jira issues that carry this issue's number, the one from this repo. One
+// with no repo label at all was mirrored before repos were labelled, when a Jira
+// project had one repo, so it is this repo's too. Another repo's is never taken.
+export function pickTwin(candidates, repo) {
+  const labelsOf = c => c.fields?.labels ?? [];
+  return candidates.find(c => labelsOf(c).includes(repoLabel(repo)))
+    ?? candidates.find(c => !labelsOf(c).some(l => REPO_LABEL.test(l)))
+    ?? null;
+}
+
+// With JIRA_MIRROR_ASSIGNEE set, for a repo shared with other people: is this
+// issue assigned to that login? Unset, every issue is mirrored.
+export const isAssignedTo = (gh, login) =>
+  !login || (gh.assignees ?? []).some(a => a.login?.toLowerCase() === login.toLowerCase());
 
 // A project whose screens lack the priority field rejects it with a 400; the
 // sync then carries on without it rather than failing every event.
@@ -189,10 +219,18 @@ async function assigneeId() {
   return defaultAssignee;
 }
 
-async function syncOne(gh) {
+export async function syncOne(gh) {
   const project = env('JIRA_PROJECT_KEY');
-  const m = mapIssue(gh);
-  const twin = await findTwin(project, m.number);
+  const m = mapIssue(gh, env('GITHUB_REPOSITORY'));
+  const marked = await markedTwin(m.number);
+  // Somebody else's issue is left alone. One that was mirrored while it was the
+  // user's keeps its Jira issue up to date after it is handed on, so it still closes.
+  const only = process.env.JIRA_MIRROR_ASSIGNEE ?? '';
+  if (!marked && !isAssignedTo(gh, only)) {
+    console.log(`#${m.number} → skipped: not assigned to ${only}`);
+    return;
+  }
+  const twin = await findTwin(project, m.number, marked);
   const fields = { summary: m.summary, description: m.description, labels: m.labels };
   let key = twin?.key;
 
@@ -275,9 +313,10 @@ async function main() {
     return syncOne(ev.issue);
   }
   if (mode === 'backfill') {
+    const only = process.env.JIRA_MIRROR_ASSIGNEE ?? '';
     const issues = (await githubAll(`/repos/${env('GITHUB_REPOSITORY')}/issues?state=open&sort=created&direction=asc`))
       .filter(i => !i.pull_request);
-    console.log(`backfill: ${issues.length} open issues`);
+    console.log(`backfill: ${issues.length} open issues${only ? `, of which only those assigned to ${only} are mirrored` : ''}`);
     for (const i of issues) await syncOne(i);
     return;
   }
