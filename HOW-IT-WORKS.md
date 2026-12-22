@@ -67,6 +67,20 @@ A project is usually one repo. One whose parts are separate repos (a frontend in
 
 The settings file holds nothing else about a repo. How each is checked, released and deployed, and who else works in it, is written in that repo's own `AGENTS.md`, where the agents working in it read it.
 
+## When a merge does not close the issue
+
+GitHub closes the issue a pull request fixes (`Fixes #12`) only when the merge is into the repo's default branch, and an issue of another repo only when the one who merges may close it. Two kinds of repo fall outside that: one whose pull requests are merged into a staging branch first, and a project of several repos where somebody else merges. The finished issue would stay open, in every list and in the queue of the night runs.
+
+So the brief, the standup digest and the night runs each begin by closing those (`merged.mjs`), with the user's own token:
+
+- **Which:** an open issue assigned to the user, in a repo of the project, that a pull request of the user's merged in the last 14 days says it fixes. `Refs` closes nothing.
+- **How:** a comment that names the pull request and the branch it went into, then the close. The repo's cleanup and Jira workflows follow as for any close.
+- **Not again:** an issue that was closed after the merge and is open again was reopened for a reason, and stays open.
+- **Not yet:** a pull request merged into the branch of another open pull request closes nothing until that one is merged.
+- **When:** at the next of the three, so within hours of the merge. `node dispatch/dispatch.mjs` says what it would close and closes nothing.
+
+What "merged" means for the work (on a test server, in production) is each repo's own matter, written in its own rules. Here it only means the user's part is done.
+
 ## A repo shared with other people
 
 `AGENTS.md` in such a repo belongs to everyone who works there, and the tracking rules are for the user's work only. `node install.mjs <repo> --rules-file AGENTS.tracking.md` therefore:

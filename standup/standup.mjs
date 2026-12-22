@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { all, githubToken, isMine, plain, readRuns, sendTelegram, toMessages, whoAmI } from '../brief/brief.mjs';
+import { all, closeMerged, githubToken, isMine, plain, readRuns, sendTelegram, toMessages, whoAmI } from '../brief/brief.mjs';
 import { loadConfig, reposOf } from '../config.mjs';
 import { labelsOf, localDate } from '../digest/digest.mjs';
 import { closeSession, openSession } from '../orca.mjs';
@@ -227,6 +227,8 @@ async function main() {
   const projects = [];
   for (const cfg of config.projects) {
     const runs = readRuns(cfg.name).filter(r => r.ended && Date.parse(r.ended) >= since.getTime());
+    // First, so that an issue a merged pull request finished is counted as done (merged.mjs).
+    await closeMerged(token, cfg, me, now, dry);
     try {
       const g = await gather(token, cfg, since, me, runs);
       // A project of one repo is written as it always was; one of several gets a part for each.

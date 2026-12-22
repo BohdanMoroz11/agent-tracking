@@ -20,6 +20,9 @@
 // A repo takes part when something happened since its last brief, when a recheck
 // or verify date came due since then, or on Monday when anything is overdue. The
 // timer runs on workdays, so Monday's brief covers the weekend.
+//
+// Before anything is read, the issues that a merged pull request of the user's fixes
+// and GitHub left open are closed (merged.mjs).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -28,6 +31,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chosen, loadConfig, reposOf } from '../config.mjs';
 import { labelsOf, localDate, parseVerify, parseWaiting, summarize } from '../digest/digest.mjs';
+import { closeLeftOpen } from '../merged.mjs';
 import { closeSession, openSession } from '../orca.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -282,6 +286,30 @@ async function gh(token, path, tries = 5) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// A change on GitHub. Sent once: a comment sent again would be there twice.
+async function write(token, method, path, body) {
+  const res = await fetch(`https://api.github.com${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`GitHub ${method} ${path} → ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}
+
+// How merged.mjs reaches GitHub.
+export const githubIo = token => ({ get: path => gh(token, path), all: path => all(token, path), send: (method, path, body) => write(token, method, path, body) });
+
+// Closes the issues that the user's merged pull requests fix and GitHub left open
+// (merged.mjs), and says which. Never in the way: a failure is said and passed over.
+export async function closeMerged(token, project, me, now, dry) {
+  try {
+    for (const c of await closeLeftOpen({ io: githubIo(token), project, me, now, dry })) {
+      console.error(`${project.name}: ${dry ? 'would close' : 'closed'} ${c.repo}#${c.number} "${c.title}": pull request ${c.pull.repo}#${c.pull.number} was merged into ${c.pull.base} and GitHub left the issue open`);
+    }
+  } catch (e) { console.error(`${project.name}: could not close what merged pull requests left open: ${e.message}`); }
+}
+
 // The GitHub login the token belongs to: the user, whose work is what is assigned to
 // that login. It is asked of GitHub at each start and printed with the settings in use
 // (dispatch.mjs), so it is the same account the agents open and assign issues with.
@@ -444,6 +472,8 @@ async function main() {
     const since = state.since ?? new Date(now.getTime() - DAY);
     try {
       if (!me) throw new Error('GitHub did not say whose token this is');
+      // First, so that what the lists say is open is open.
+      await closeMerged(token, cfg, me, now, dry);
       gathered.push({ cfg, state, since, g: await gather(token, cfg, since, now, me) });
     } catch (e) {
       // Still briefed: the agent reads the issues itself.

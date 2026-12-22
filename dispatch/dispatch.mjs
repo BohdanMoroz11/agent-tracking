@@ -25,7 +25,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { all, githubToken, isMine, readRuns, runLine, runsFile, whoAmI } from '../brief/brief.mjs';
+import { all, closeMerged, githubToken, isMine, readRuns, runLine, runsFile, whoAmI } from '../brief/brief.mjs';
 import { chosen, CONFIG_FILE, describe, loadConfig, reposOf, staleTimers } from '../config.mjs';
 import { GATES, labelsOf, localDate } from '../digest/digest.mjs';
 import { closeSession, createWorkspace, markWorkspace, openSession, orcaReady, removeWorkspace, startSession, watchSession } from '../orca.mjs';
@@ -253,6 +253,9 @@ async function main() {
   const gathered = [];
   const nobodys = [];
   for (const project of projects) {
+    // First, so that no run starts on an issue a merged pull request has finished
+    // (merged.mjs). Without --run it only says what it would close.
+    await closeMerged(token, project, me, now, !run);
     for (const repo of reposOf(project)) {
       const cfg = { ...repo, first: project.repos[0].short };
       const everyOpen = (await all(token, `/repos/${cfg.repo}/issues?state=open`)).filter(i => !i.pull_request);
