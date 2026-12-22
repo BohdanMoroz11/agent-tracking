@@ -46,7 +46,7 @@ node ~/projects/agent-tracking/install.mjs $DIR
 ~/projects/agent-tracking/labels.sh $REPO --prune-defaults     # add a .tsv of extra labels if the project has any
 ```
 
-`install` writes three workflows (`tracking-jira-sync.yml`, `tracking-on-close.yml`, which clears an issue's state when it closes, and `tracking-issue-link.yml`, a non-blocking warning on a PR that references no issue), removes the ones the kit no longer ships, and puts the shared rules into `AGENTS.md`. Give the repo a PR template with a `Fixes #` line if it has none. Then, by hand or with an agent:
+`install` writes three workflows (`tracking-jira-sync.yml`, `tracking-on-close.yml`, which clears an issue's state when it closes, and `tracking-issue-link.yml`, a non-blocking warning on a PR that references no issue), removes the ones the kit no longer ships, and puts the shared rules into `AGENTS.md`. Run again later, it keeps an action the repo has pinned to a commit, and leaves alone a file that differs only in indentation. Give the repo a PR template with a `Fixes #` line if it has none. Then, by hand or with an agent:
 
 - **A repo other people work in too** is installed another way: see [A repo shared with other people](#a-repo-shared-with-other-people) below.
 - **Fill in "Work tracking in this repo"** in `AGENTS.md`: the Jira key, and what `p1` and `p2` mean for *this* product. `p1` is "someone is harmed right now" in its terms: money, data, a customer, a lost lead.
@@ -101,6 +101,8 @@ gh workflow run tracking-jira-sync.yml --repo $REPO -f mode=backfill -f dry_run=
 
 From now on, every issue change syncs on its own. New Jira issues are assigned to the token's owner; set the `JIRA_ASSIGNEE_ACCOUNT_ID` variable to assign them to someone else.
 
+The repos of a [project of several repos](#a-project-of-several-repos) take the same key. In a [repo shared with other people](#a-repo-shared-with-other-people), set `JIRA_MIRROR_ASSIGNEE` first.
+
 ### 5. Morning brief and unattended runs
 
 Have a checkout of the repo on the devbox (the brief's session runs in it, and the unattended runs cut their worktrees from it), then add it to the settings file. Its place among the projects is its priority, so put the line where it belongs if not last:
@@ -126,8 +128,9 @@ The printed run already does the due checks, so it may comment on issues. From n
 For a product whose parts are separate repos: a frontend in one, its service in another. It is one project in the brief, the digest and the runs ([how it works](HOW-IT-WORKS.md#a-project-of-several-repos)).
 
 1. **Install each repo** as above (or as a [shared repo](#a-repo-shared-with-other-people), when other people work in it), and have a checkout of each on the devbox.
-2. **In each repo's "Work tracking in this repo" section,** fill in "Other repos of this project": name the others with their checkouts, and say which repo an issue goes to when the work is not clearly in one repo's code. Use the same answer in all of them.
-3. **The settings file:** one `project` line and the repos indented below it, the one the brief's session should start in first. A repo that was listed on its own before moves under it.
+2. **Jira:** one Jira project for all of them. Do [step 4](#4-jira-sync) in each repo with the same key. The Jira issues tell the repos apart by title, `(web-front#12)`, and by a `repo-web-front` label.
+3. **In each repo's "Work tracking in this repo" section,** fill in "Other repos of this project": name the others with their checkouts, and say which repo an issue goes to when the work is not clearly in one repo's code. Use the same answer in all of them.
+4. **The settings file:** one `project` line and the repos indented below it, the one the brief's session should start in first. A repo that was listed on its own before moves under it.
 
    ```
    project  assistant  0  Acme Assistant
@@ -136,13 +139,13 @@ For a product whose parts are separate repos: a frontend in one, its service in 
    ```
 
    `node ~/projects/agent-tracking/dispatch/dispatch.mjs` prints it as `assistant (0 a day, in assistant-api and web-front)`, or says what is wrong with the lines.
-4. **One brief, printed:** `node ~/projects/agent-tracking/brief/brief.mjs --repo assistant --force`.
+5. **One brief, printed:** `node ~/projects/agent-tracking/brief/brief.mjs --repo assistant --force`.
 
 A project that was one repo and is renamed by this (its `project` name differs from the repo's) starts with empty state under the new name: its next brief covers the last 24 hours.
 
 ## A repo shared with other people
 
-For a repo where a team works and tracks its work its own way, and only the user's part follows this kit ([how it works](HOW-IT-WORKS.md#a-repo-shared-with-other-people)). Agree it with the team first: it adds a section to their `AGENTS.md`, one workflow and some labels.
+For a repo where a team works and tracks its work its own way, and only the user's part follows this kit ([how it works](HOW-IT-WORKS.md#a-repo-shared-with-other-people)). Agree it with the team first: it adds a section to their `AGENTS.md`, two workflows and some labels.
 
 ```bash
 node ~/projects/agent-tracking/install.mjs $DIR --rules-file AGENTS.tracking.md
@@ -153,7 +156,14 @@ node ~/projects/agent-tracking/install.mjs $DIR --rules-file AGENTS.tracking.md
 
 - **The section at the start of `AGENTS.md`** ("Work tracking: read this first"): fill in whose work the rules are for, and put it into the language of the file. It is never rewritten, only the comment line above it has to stay.
 - **`AGENTS.tracking.md`:** fill in the part on the shared repo (who else works here and where their work is tracked) and "Work tracking in this repo". The repo's own rules, its checks, its branches, how it is released, go there or stay in `AGENTS.md`; none of it goes into the settings file.
-- **No Jira mirror and no pull request check** are installed: both would act on everybody's work.
+- **No pull request check** is installed: it would warn on everybody's pull requests.
+- **The Jira mirror** is installed and does nothing until its variables are set. Before [step 4](#4-jira-sync), name whose issues it mirrors, and only then set the key:
+
+  ```bash
+  gh variable set JIRA_MIRROR_ASSIGNEE --repo $REPO --body "$(gh api user --jq .login)"
+  ```
+
+  Only the issues assigned to that login reach Jira. With the key set and this variable missing, everybody's issues would be mirrored. The dry-run backfill of step 4 shows which issues it takes.
 - **Updating later** is `node install.mjs $DIR` with no option: it finds the rules file through the section in `AGENTS.md`.
 
 Only the issues assigned to the user are theirs there, so an issue the team opens is never picked up by a run, and shows in the brief's "Besides yours" lines until somebody has it.
@@ -172,7 +182,7 @@ The user's work is what is assigned to them ([Whose work](HOW-IT-WORKS.md#whose-
    done
    ```
 
-   In a shared repo, only your own: add `--author @me` to the `gh issue list`, and assign the rest by hand. Assigning sends no Jira event, and the mirror keeps its own assignee.
+   In a shared repo, only your own: add `--author @me` to the `gh issue list`, and assign the rest by hand. The Jira issue keeps its own assignee whoever the GitHub issue is assigned to.
 3. **Check:** `node ~/projects/agent-tracking/dispatch/dispatch.mjs` names the account it takes work for, and lists any `gate:auto` issue still assigned to nobody.
 
 ## Turning on gates in a project that is already installed
@@ -204,7 +214,7 @@ A project installed before the gates existed has no gate labels, and its issues 
 
 ## Troubleshooting
 
-- **Issue events don't sync:** `JIRA_PROJECT_KEY` is not set on the repo.
+- **Issue events don't sync:** `JIRA_PROJECT_KEY` is not set on the repo. In a shared repo, the issue is not assigned to the login in `JIRA_MIRROR_ASSIGNEE` (the run's log says `skipped`).
 - **`no transition to "Blocked"`:** the Jira workflow lacks the status, or has no transition to it. See step 1.
 - **`Jira refused the priority field`:** Priority is not on that issue type's layout. The sync carries on without it.
 - **A duplicate Jira issue:** each GitHub issue gets a `Mirrored to Jira as KEY` comment, and the sync follows it. Deleting that comment makes the next event create a second issue.

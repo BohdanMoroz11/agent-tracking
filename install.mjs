@@ -8,14 +8,17 @@
 // Work tracking rules into AGENTS.md between the agent-tracking markers. The
 // project's own section ("Work tracking in this repo") is added once from a
 // stub and never touched again. Safe to re-run: that is how an update lands.
+// A workflow keeps what the repo made of it: an action pinned to a commit stays
+// pinned, and a file that differs only in how it is indented is left as it is.
 //
 // In a repo the user shares with other people, AGENTS.md is everyone's, and the rules
 // are only for the user's work. With --rules-file they go into a file of their own,
 // and AGENTS.md gets a short section at its start that says who should read that file.
 // The section is written once, to be reworded or translated by hand; a later run finds
-// the rules file through it, so the option is needed only the first time. Only the
-// cleanup-on-close workflow is installed there: the others act on everyone's work.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+// the rules file through it, so the option is needed only the first time. The pull
+// request link check is not installed there: it would warn on everyone's pull requests.
+// The Jira mirror is, and the JIRA_MIRROR_ASSIGNEE repo variable keeps it to the user's issues.
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,11 +29,31 @@ export const PROJECT_HEADING = '## Work tracking in this repo';
 // Workflows an older install wrote that the kit no longer ships. The daily
 // digest became the morning brief, which runs on the devbox (brief/).
 const OBSOLETE_WORKFLOWS = ['tracking-digest.yml'];
-// In a shared repo: the link check would warn on other people's pull requests, and the
-// Jira mirror would copy their issues. Closing clears only the kit's own state labels
-// and Waiting line, which nobody else's issue has.
-const SHARED_WORKFLOWS = ['tracking-on-close.yml'];
+// In a shared repo the link check is left out: it would warn on other people's pull
+// requests. Closing clears only the kit's own state labels and Waiting line, which
+// nobody else's issue has, and the Jira mirror takes only the issues assigned to the
+// login in the JIRA_MIRROR_ASSIGNEE repo variable.
+const SHARED_WORKFLOWS = ['tracking-on-close.yml', 'tracking-jira-sync.yml'];
 const POINTER = /<!-- agent-tracking:pointer (\S+)/;
+
+// A text without its indentation and blank lines: what the repo's formatter may change.
+const flat = text => text.split('\n').map(l => l.trim()).filter(Boolean).join('\n');
+
+const USES = /^(\s*(?:-\s+)?uses:\s*)([^@\s]+)@(\S+)(.*)$/gm;
+const PINNED = /^[0-9a-f]{40}$/;
+
+// The kit's workflow as it goes into a repo that may already have it. A repo may pin
+// an action to a commit where the kit names a tag (`uses: a/b@<sha> # v7`): the pin and
+// its comment are kept, and moving it stays the repo's business. A file that then
+// differs from the kit's only in indentation or blank lines, as after the repo's
+// formatter, is returned as it is.
+export function applyWorkflow(template, existing) {
+  if (existing === null) return template;
+  const pins = new Map();
+  for (const [, , action, ref, rest] of existing.matchAll(USES)) if (PINNED.test(ref)) pins.set(action, `${ref}${rest}`);
+  const next = template.replace(USES, (line, lead, action) => (pins.has(action) ? `${lead}${action}@${pins.get(action)}` : line));
+  return flat(next) === flat(existing) ? existing : next;
+}
 
 // The file the rules are in when AGENTS.md only points to them, or nothing.
 export const rulesFileOf = agentsText => agentsText.match(POINTER)?.[1];
@@ -53,12 +76,15 @@ export function applyRulesFile(text, header, block, stub) {
 
 // Returns AGENTS.md with the managed block in place: replaced if the markers
 // exist, otherwise inserted before the first `## ` section (after the title
-// and intro), followed by the project stub if the project has none yet.
+// and intro), followed by the project stub if the project has none yet. A block
+// that differs from the kit's only in indentation, as after the repo's formatter,
+// is left as it is.
 export function applyBlock(text, block, stub) {
   block = block.trimEnd();
   const s = text.indexOf(START);
   const e = text.indexOf(END);
   if (s >= 0 && e > s) {
+    if (flat(text.slice(s, e + END.length)) === flat(block)) return text;
     return text.slice(0, s) + block + text.slice(e + END.length);
   }
   const insert = `${block}\n\n${text.includes(PROJECT_HEADING) ? '' : `${stub.trimEnd()}\n\n`}`;
@@ -87,8 +113,10 @@ function main() {
   mkdirSync(wfDir, { recursive: true });
   for (const f of readdirSync(join(KIT, 'templates', 'workflows'))) {
     if (rulesFile && !SHARED_WORKFLOWS.includes(f)) { console.log(`left out .github/workflows/${f} (it would act on other people's work in a shared repo)`); continue; }
-    copyFileSync(join(KIT, 'templates', 'workflows', f), join(wfDir, f));
-    console.log(`wrote .github/workflows/${f}`);
+    const was = existsSync(join(wfDir, f)) ? readFileSync(join(wfDir, f), 'utf8') : null;
+    const is = applyWorkflow(readFileSync(join(KIT, 'templates', 'workflows', f), 'utf8'), was);
+    writeFileSync(join(wfDir, f), is);
+    console.log(`${was === is ? 'unchanged' : was === null ? 'wrote' : 'updated'} .github/workflows/${f}${[...is.matchAll(USES)].some(m => PINNED.test(m[3])) ? ' (the repo pins its actions to commits; the pins are kept)' : ''}`);
   }
   for (const f of OBSOLETE_WORKFLOWS) {
     if (existsSync(join(wfDir, f))) {
@@ -115,6 +143,9 @@ function main() {
   said(relative(target, agents) || 'AGENTS.md', before, after);
   if (rules.includes('TODO-KEY') || /`p[12]`: TODO/.test(rules)) {
     console.log(`\nfill in "${PROJECT_HEADING}" in ${rulesFile ?? 'AGENTS.md'}: the Jira key and the p1/p2 wording`);
+  }
+  if (rulesFile) {
+    console.log('\nbefore the Jira mirror is switched on here, set the JIRA_MIRROR_ASSIGNEE repo variable to your GitHub login, so that only the issues assigned to you are mirrored');
   }
   if (rulesFile && /TODO \(/.test(`${after}${rules}`)) {
     console.log(`fill in the TODOs at the start of ${rulesFile} and in the "Work tracking: read this first" section of AGENTS.md: whose work the rules are for, and who else works in the repo`);

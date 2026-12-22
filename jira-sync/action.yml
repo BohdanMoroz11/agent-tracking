@@ -18,6 +18,9 @@ inputs:
   jira-assignee-account-id:
     description: Who new Jira issues are assigned to; defaults to the token's owner
     default: ''
+  mirror-assignee:
+    description: A GitHub login. When set, only the issues assigned to it are mirrored (for a repo shared with other people)
+    default: ''
   github-token:
     default: ${{ github.token }}
 runs:
@@ -35,5 +38,6 @@ runs:
         JIRA_API_TOKEN: ${{ inputs.jira-api-token }}
         JIRA_PROJECT_KEY: ${{ inputs.jira-project-key }}
         JIRA_ASSIGNEE_ACCOUNT_ID: ${{ inputs.jira-assignee-account-id }}
+        JIRA_MIRROR_ASSIGNEE: ${{ inputs.mirror-assignee }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: node "$GITHUB_ACTION_PATH/jira-sync.mjs" "$MODE"
