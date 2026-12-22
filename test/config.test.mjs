@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { describe, parseConfig, staleTimers, timerTime } from '../config.mjs';
+import { chosen, describe, parseConfig, reposOf, staleTimers, timerTime } from '../config.mjs';
 
 const example = readFileSync(new URL('../scheduler/config.example', import.meta.url), 'utf8');
 
@@ -23,6 +23,9 @@ test('projects keep their order; checkout and title are optional', () => {
   assert.deepEqual(c.problems, []);
   const [a, b] = c.projects;
   assert.deepEqual([a.repo, a.name, a.order, a.runs, a.title], ['acme/api', 'api', 0, 2, 'api']);
+  // A project of one repo is that repo, and needs no tag to tell its issues apart.
+  assert.deepEqual(a.repos, [{ repo: 'acme/api', short: 'api', checkout: a.checkout }]);
+  assert.deepEqual(reposOf(a).map(r => [r.name, r.tag, r.runs]), [['api', '', 2]]);
   assert.match(a.checkout, /\/projects\/api$/);
   assert.deepEqual([b.name, b.order, b.runs, b.title], ['portal', 1, 0, 'Acme Portal']);
   assert.match(b.checkout, /\/w\/sp$/);
@@ -38,12 +41,42 @@ test('a file with a missing setting, a typo or a project without its number is n
     'runs-at: "24:00" is not a value it takes',
     'runs-model: "" is not a value it takes',
     'runs-at-once: "many" is not a value it takes',
-    '"run-hours 2": not a setting (orca, brief-at, brief-model, standup-at, standup-model, runs-at, runs-model, runs-at-once, runs-hours, runs-permission-mode, runs-worktrees) and not a project (owner/name)',
-    'acme/api: the runs a day must be a number after the name (0 for none), like "acme/api 2"',
-    'acme/shop: the runs a day must be a number after the name (0 for none), like "acme/shop 2"',
+    '"run-hours 2": not a setting (orca, brief-at, brief-model, standup-at, standup-model, runs-at, runs-model, runs-at-once, runs-hours, runs-permission-mode, runs-worktrees) and not a project (owner/name, or a "project" line with its repos indented below it)',
+    'acme/api: the runs a day must be a number after the name (0 for none), like "acme/api 2"; a repo of a project of several repos goes on an indented line under its "project" line',
+    'acme/shop: the runs a day must be a number after the name (0 for none), like "acme/shop 2"; a repo of a project of several repos goes on an indented line under its "project" line',
     'runs-hours: missing',
   ]);
   assert.deepEqual(c.projects, []);
+});
+
+test('a project can be several repos: one name, one limit and one place in the order', () => {
+  const c = parseConfig(`${example}\nacme/api 2\nproject assistant 1 Acme Assistant\n  acme/assistant-api\n\n  # shared with another team\n  acme/web-front ~/w/front\nacme/portal 0\n`);
+  assert.deepEqual(c.problems, []);
+  assert.deepEqual(c.projects.map(p => [p.name, p.order, p.runs, p.title]), [['api', 0, 2, 'api'], ['assistant', 1, 1, 'Acme Assistant'], ['portal', 2, 0, 'portal']]);
+  const p = c.projects[1];
+  // Its sessions run in its first repo, and a bare #12 is that repo's.
+  assert.equal(p.repo, 'acme/assistant-api');
+  assert.match(p.checkout, /\/projects\/assistant-api$/);
+  assert.deepEqual(p.repos.map(r => [r.repo, r.short]), [['acme/assistant-api', 'assistant-api'], ['acme/web-front', 'web-front']]);
+  assert.match(p.repos[1].checkout, /\/w\/front$/);
+  // Each repo carries the project's name, limit and order, and a tag for its issues.
+  assert.deepEqual(reposOf(p).map(r => [r.name, r.tag, r.repo, r.order, r.runs]), [['assistant', 'assistant-api', 'acme/assistant-api', 1, 1], ['assistant', 'web-front', 'acme/web-front', 1, 1]]);
+  assert.match(describe(c).at(-1), /api \(2 a day\), assistant \(1 a day, in assistant-api and web-front\), portal \(0 a day\)/);
+  // On the command line a project is named by its name or by one of its repos.
+  for (const name of ['assistant', 'web-front', 'acme/assistant-api']) assert.deepEqual(chosen(c.projects, [name]).map(x => x.name), ['assistant']);
+  assert.equal(chosen(c.projects, []).length, 3);
+});
+
+test('a project line that cannot be used, a stray repo and a repo listed twice are named', () => {
+  const c = parseConfig(`${example}\n  acme/x\nproject a/b 1\n  acme/y\nproject p\n  acme/z 3\nproject q 1\nacme/api 1\nproject r 1\n  acme/api\n`);
+  assert.deepEqual(c.problems, [
+    'acme/x: indented, so it is a repo of a project, but there is no "project" line above it',
+    '"project a/b 1": a project line is "project <name> <runs a day> [title]", the name without spaces or slashes',
+    'project p: the runs a day must be a number after the name (0 for none), like "project p 2"',
+    'acme/z: a repo under a project takes only its checkout; the runs a day and the title are on the "project" line',
+    'project q: no repos under it; put each on an indented line below, like "  owner/name"',
+    'acme/api: listed twice',
+  ]);
 });
 
 test('a timer whose installed time is not the settings file\'s is named, with what to run', () => {

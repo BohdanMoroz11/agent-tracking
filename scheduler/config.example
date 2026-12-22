@@ -29,10 +29,22 @@ runs-model             opus    # the model each run uses
 runs-at-once           3       # how many run at the same time
 runs-hours             2       # a run is stopped after this many hours
 runs-permission-mode   auto    # the Claude Code permission mode of a run
-runs-worktrees         ~/.local/share/agent-tracking/worktrees   # with orca off: one folder per issue, under the project's name
+runs-worktrees         ~/.local/share/agent-tracking/worktrees   # with orca off: one folder per issue, under the project's name (and the repo's, in a project of several)
 
 # --- Projects, highest priority first
 # The first project's runs start first, so when usage runs out the last one loses.
 # The number is how many unattended runs the project may start in a day; 0 is none.
 # The brief and the standup digest cover every project listed, whatever its number.
+# In every repo your work is the issues assigned to you and the pull requests you
+# opened; who you are is the account of the GitHub token (printed with the settings).
+#
+# A project of one repo:
 #   owner/name   runs a day   [checkout, default ~/projects/<name>]   [title in the brief]
+#
+# A project of several repos: one section in the brief, one limit for the runs, and
+# its issues in whichever repo the work is in. Each repo goes on an indented line
+# below, the one its sessions start in first. Nothing else about a repo belongs here:
+# how it is released and who else works in it is in the repo's own AGENTS.md.
+#   project   name   runs a day   [title in the brief]
+#     owner/name   [checkout, default ~/projects/<name>]
+#     owner/other

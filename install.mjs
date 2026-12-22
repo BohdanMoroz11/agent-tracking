@@ -2,11 +2,19 @@
 // Install or update agent-tracking in a project (see RUNBOOK.md).
 //
 //   node install.mjs <path-to-project>
+//   node install.mjs <path-to-project> --rules-file AGENTS.tracking.md    # a repo shared with other people
 //
 // Copies the workflows into .github/workflows/ (removing ones the kit dropped), and writes the shared
 // Work tracking rules into AGENTS.md between the agent-tracking markers. The
 // project's own section ("Work tracking in this repo") is added once from a
 // stub and never touched again. Safe to re-run: that is how an update lands.
+//
+// In a repo the user shares with other people, AGENTS.md is everyone's, and the rules
+// are only for the user's work. With --rules-file they go into a file of their own,
+// and AGENTS.md gets a short section at its start that says who should read that file.
+// The section is written once, to be reworded or translated by hand; a later run finds
+// the rules file through it, so the option is needed only the first time. Only the
+// cleanup-on-close workflow is installed there: the others act on everyone's work.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +26,30 @@ export const PROJECT_HEADING = '## Work tracking in this repo';
 // Workflows an older install wrote that the kit no longer ships. The daily
 // digest became the morning brief, which runs on the devbox (brief/).
 const OBSOLETE_WORKFLOWS = ['tracking-digest.yml'];
+// In a shared repo: the link check would warn on other people's pull requests, and the
+// Jira mirror would copy their issues. Closing clears only the kit's own state labels
+// and Waiting line, which nobody else's issue has.
+const SHARED_WORKFLOWS = ['tracking-on-close.yml'];
+const POINTER = /<!-- agent-tracking:pointer (\S+)/;
+
+// The file the rules are in when AGENTS.md only points to them, or nothing.
+export const rulesFileOf = agentsText => agentsText.match(POINTER)?.[1];
+
+// AGENTS.md with the pointer section as its first section (after the title and the
+// intro), unless it has one already: that one may have been reworded since.
+export function applyPointer(text, pointer) {
+  if (POINTER.test(text)) return text;
+  const at = text.search(/^## /m);
+  if (at < 0) return `${text.trimEnd()}\n\n${pointer.trimEnd()}\n`;
+  return `${text.slice(0, at)}${pointer.trimEnd()}\n\n${text.slice(at)}`;
+}
+
+// The rules file of a shared repo: what a shared repo means, then the rules and the
+// project's own section, as in AGENTS.md elsewhere. Once it exists only the block changes.
+export function applyRulesFile(text, header, block, stub) {
+  if (text === null) return `${header.trimEnd()}\n\n${block.trimEnd()}\n\n${stub.trimEnd()}\n`;
+  return applyBlock(text, block, stub);
+}
 
 // Returns AGENTS.md with the managed block in place: replaced if the markers
 // exist, otherwise inserted before the first `## ` section (after the title
@@ -36,12 +68,25 @@ export function applyBlock(text, block, stub) {
 }
 
 function main() {
-  const target = process.argv[2];
-  if (!target || !existsSync(target)) throw new Error('usage: node install.mjs <path-to-project>');
+  const args = process.argv.slice(2);
+  const at = args.indexOf('--rules-file');
+  const asked = at >= 0 ? args.splice(at, 2)[1] : undefined;
+  const target = args[0];
+  if (!target || !existsSync(target) || (at >= 0 && !asked)) throw new Error('usage: node install.mjs <path-to-project> [--rules-file <file for the rules, in a repo shared with others>]');
+  const template = f => readFileSync(join(KIT, 'templates', f), 'utf8');
+
+  // AGENTS.md is often the real file behind a CLAUDE.md symlink; resolve it so
+  // the symlink survives.
+  let agents = join(target, 'AGENTS.md');
+  agents = existsSync(agents) ? realpathSync(agents) : agents;
+  const before = existsSync(agents) ? readFileSync(agents, 'utf8') : '# AGENTS.md\n';
+  const rulesFile = asked ?? rulesFileOf(before);
+  if (rulesFile && before.includes(START)) throw new Error(`AGENTS.md already holds the rules themselves; take the block between the agent-tracking markers out of it before moving them to ${rulesFile}`);
 
   const wfDir = join(target, '.github', 'workflows');
   mkdirSync(wfDir, { recursive: true });
   for (const f of readdirSync(join(KIT, 'templates', 'workflows'))) {
+    if (rulesFile && !SHARED_WORKFLOWS.includes(f)) { console.log(`left out .github/workflows/${f} (it would act on other people's work in a shared repo)`); continue; }
     copyFileSync(join(KIT, 'templates', 'workflows', f), join(wfDir, f));
     console.log(`wrote .github/workflows/${f}`);
   }
@@ -52,20 +97,27 @@ function main() {
     }
   }
 
-  // AGENTS.md is often the real file behind a CLAUDE.md symlink; resolve it so
-  // the symlink survives.
-  let agents = join(target, 'AGENTS.md');
-  agents = existsSync(agents) ? realpathSync(agents) : agents;
-  const before = existsSync(agents) ? readFileSync(agents, 'utf8') : '# AGENTS.md\n';
-  const after = applyBlock(
-    before,
-    readFileSync(join(KIT, 'templates', 'agents-block.md'), 'utf8'),
-    readFileSync(join(KIT, 'templates', 'agents-project.md'), 'utf8'),
-  );
+  const said = (file, was, is) => console.log(`${was === is ? 'unchanged' : was === null ? 'wrote' : 'updated'} ${file}`);
+  let after = before;
+  let rules;
+  if (rulesFile) {
+    const file = join(target, rulesFile);
+    const was = existsSync(file) ? readFileSync(file, 'utf8') : null;
+    rules = applyRulesFile(was, template('agents-shared.md'), template('agents-block.md'), template('agents-project.md'));
+    writeFileSync(file, rules);
+    said(rulesFile, was, rules);
+    after = applyPointer(before, template('agents-pointer.md').replaceAll('{{FILE}}', rulesFile));
+  } else {
+    after = applyBlock(before, template('agents-block.md'), template('agents-project.md'));
+    rules = after;
+  }
   writeFileSync(agents, after);
-  console.log(`${before === after ? 'unchanged' : 'updated'} ${relative(target, agents) || 'AGENTS.md'}`);
-  if (after.includes('TODO-KEY') || /`p[12]`: TODO/.test(after)) {
-    console.log(`\nfill in "${PROJECT_HEADING}" in AGENTS.md: the Jira key and the p1/p2 wording`);
+  said(relative(target, agents) || 'AGENTS.md', before, after);
+  if (rules.includes('TODO-KEY') || /`p[12]`: TODO/.test(rules)) {
+    console.log(`\nfill in "${PROJECT_HEADING}" in ${rulesFile ?? 'AGENTS.md'}: the Jira key and the p1/p2 wording`);
+  }
+  if (rulesFile && /TODO \(/.test(`${after}${rules}`)) {
+    console.log(`fill in the TODOs at the start of ${rulesFile} and in the "Work tracking: read this first" section of AGENTS.md: whose work the rules are for, and who else works in the repo`);
   }
 }
 

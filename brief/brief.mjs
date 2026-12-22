@@ -1,5 +1,8 @@
-// Morning brief: an agent session per active repo reads the issues' stories and
-// writes what matters today; the sections go out as one Telegram message. Each
+// Morning brief: an agent session per active project reads the issues' stories and
+// writes what matters today; the sections go out as one Telegram message. A project
+// is usually one repo, and can be several (config.mjs). It covers the user's own work,
+// the issues assigned to them and the pull requests they opened, and ends with a few
+// lines on what other people did in the same repos. Each
 // session is left as a tab in Orca for the user to carry on with (`orca on` in the
 // settings file), or else the section ends with the command that resumes it. The
 // session runs the due verify and recheck checks itself, in auto mode.
@@ -7,7 +10,7 @@
 //
 //   node brief/brief.mjs                 # print the brief, send nothing (default for now)
 //   node brief/brief.mjs --send          # also send it to Telegram
-//   node brief/brief.mjs --repo myapp    # only this repo (name or owner/name); repeatable
+//   node brief/brief.mjs --repo myapp    # only this project (its name, or one of its repos); repeatable
 //   node brief/brief.mjs --force         # include repos even when nothing happened
 //   node brief/brief.mjs --dry           # write each repo's prompt to its state dir, run no agent
 //
@@ -23,7 +26,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from '../config.mjs';
+import { chosen, loadConfig, reposOf } from '../config.mjs';
 import { labelsOf, localDate, parseVerify, parseWaiting, summarize } from '../digest/digest.mjs';
 import { closeSession, openSession } from '../orca.mjs';
 
@@ -51,7 +54,7 @@ export function readRuns(name) {
 }
 
 // One line per unattended run, for the material.
-export function runLine(r) {
+export function runLine(r, tag = '') {
   const how = {
     pr: `opened ${r.detail}, waiting for the user's merge`,
     stopped: `stopped, the issue needs the user: ${r.detail}`,
@@ -64,13 +67,39 @@ export function runLine(r) {
       : ` Resume: \`cd ${r.worktree.replace(HOME, '~')} && claude --resume ${r.sessionId}\``;
   // What it ran on and what it took, so the cost of the runs is never a surprise.
   const took = [r.model, r.cost ? `$${r.cost.toFixed(2)}` : '', r.ended ? `${Math.round((Date.parse(r.ended) - Date.parse(r.started)) / 60000)} min` : ''].filter(Boolean).join(', ');
-  return `- #${r.issue} ${r.title}: ${how}.${took ? ` (${took})` : ''}${resume}`;
+  return `- ${tag}#${r.issue} ${r.title}: ${how}.${took ? ` (${took})` : ''}${resume}`;
 }
 
 // The runs' lines and what they cost together.
-export function runLines(runs) {
+export function runLines(runs, tag = '') {
   const cost = runs.reduce((n, r) => n + (r.cost ?? 0), 0);
-  return [...runs.map(runLine), `Together: ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}${cost ? `, $${cost.toFixed(2)}` : ''}.`];
+  return [...runs.map(r => runLine(r, tag)), `Together: ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}${cost ? `, $${cost.toFixed(2)}` : ''}.`];
+}
+
+// Whose work is whose, the same in every repo: the user's is what is assigned to them,
+// and the pull requests they opened. `me` is their GitHub login. Everything else is
+// other people's, or nobody's yet.
+const assignedTo = (i, me) => (i.assignees ?? []).some(a => a.login === me);
+export const isMine = (i, me) => assignedTo(i, me) || (Boolean(i.pull_request || i.head) && i.user?.login === me);
+
+// One repo's issues, pull requests and commits, split into the user's and the rest.
+// An open issue with no assignee is nobody's: one the user or their agents opened was
+// meant to be theirs (`noAssignee`, a slip to fix), any other waits to be taken.
+export function split({ open, closed, verify, pulls, commits }, me) {
+  const mine = list => list.filter(i => isMine(i, me));
+  const free = open.filter(i => !i.assignees?.length);
+  return {
+    open: mine(open), closed: mine(closed), verify: mine(verify), pulls: mine(pulls),
+    commits: commits.filter(c => c.author?.login === me),
+    noAssignee: free.filter(i => i.user?.login === me),
+    others: {
+      pulls: pulls.filter(p => !isMine(p, me)),
+      // A merge commit only repeats its pull request.
+      commits: commits.filter(c => c.author?.login !== me && !c.commit.message.startsWith('Merge ')),
+      unassigned: free.filter(i => i.user?.login !== me),
+      assigned: open.filter(i => i.assignees?.length && !isMine(i, me)),
+    },
+  };
 }
 
 const clip = (s, n) => (s && s.length > n ? `${s.slice(0, n)}…` : s ?? '');
@@ -93,11 +122,14 @@ export function shouldBrief({ since, now, tz, activity, open, verify, runs = [] 
   return reasons;
 }
 
-// The material handed to the agent: full stories for the issues that matter
-// today, one line for the rest, and what moved in PRs and commits.
-export function material({ now, since, open, closedSince, verify, comments, pulls, commits, facts, runs = [] }) {
+// The material handed to the agent for one repo: full stories for the user's issues
+// that matter today, one line for the rest of theirs, what moved in their PRs and
+// commits, and what other people did. `tag` is the repo's short name in a project of
+// several repos, where an issue is `front#12`; a project of one repo has none.
+export function material({ now, since, tag = '', open, closedSince, verify, comments, pulls, commits, facts, runs = [], others }) {
   const out = [];
-  const head = i => `#${i.number} ${i.title} [${labelsOf(i).join(', ') || 'no labels'}]`;
+  const ref = n => `${tag}#${n}`;
+  const head = i => `${ref(i.number)} ${i.title} [${labelsOf(i).join(', ') || 'no labels'}]`;
   const story = i => {
     const cs = comments.get(i.number) ?? [];
     return [
@@ -108,40 +140,70 @@ export function material({ now, since, open, closedSince, verify, comments, pull
       ...cs.slice(-8).map(c => `— comment ${c.created_at.slice(0, 16).replace('T', ' ')}:\n${clip(c.body, 1200)}`),
     ].join('\n');
   };
+  const pull = p => {
+    const state = p.merged_at ? `merged ${p.merged_at.slice(0, 16).replace('T', ' ')}` : p.state === 'open' ? (p.draft ? 'open, draft' : 'open') : 'closed unmerged';
+    return `PR ${ref(p.number)} ${p.title} (${state})`;
+  };
   const storied = new Set(comments.keys());
   out.push('## Facts from the labels and dates (complete; do not skip any of these)');
-  const fact = (title, list, fmt) => list.length && out.push(`${title}:`, ...list.map(fmt));
-  fact('Recheck due', facts.due, i => `- #${i.number} recheck ${i.recheck}, waiting on ${i.who ?? '?'}`);
-  fact('Verify due', facts.verifyDue, i => `- #${i.number} verify on ${i.on}`);
-  fact('`now` with no update for a week', facts.quiet, i => `- #${i.number} quiet ${i.days} days`);
-  fact('p1 with no state', facts.p1NoState, i => `- #${i.number}`);
-  fact('Label problems', facts.labelProblems, i => `- #${i.number} ${i.problem}`);
-  fact('No gate and nobody on it (no night run takes these)', facts.noGate, i => `- #${i.number} ${i.title}`);
-  out.push(`Open: ${open.length}. Closed since the last brief: ${closedSince.length}.`, '');
+  const fact = (title, list, fmt) => list?.length && out.push(`${title}:`, ...list.map(fmt));
+  fact('Recheck due', facts.due, i => `- ${ref(i.number)} recheck ${i.recheck}, waiting on ${i.who ?? '?'}`);
+  fact('Verify due', facts.verifyDue, i => `- ${ref(i.number)} verify on ${i.on}`);
+  fact('`now` with no update for a week', facts.quiet, i => `- ${ref(i.number)} quiet ${i.days} days`);
+  fact('p1 with no state', facts.p1NoState, i => `- ${ref(i.number)}`);
+  fact('Label problems', facts.labelProblems, i => `- ${ref(i.number)} ${i.problem}`);
+  fact('No gate and nobody on it (no night run takes these)', facts.noGate, i => `- ${ref(i.number)} ${i.title}`);
+  fact('Opened by the user or their agents and assigned to nobody (they are in nobody\'s lists until they are assigned)', facts.noAssignee, i => `- ${ref(i.number)} ${i.title}`);
+  out.push(`Open and assigned to the user: ${open.length}. Closed since the last brief: ${closedSince.length}.`, '');
 
-  if (runs.length) out.push('## Unattended runs since the last brief (`gate:auto` issues started with nobody watching)', ...runLines(runs), '');
+  if (runs.length) out.push('## Unattended runs since the last brief (`gate:auto` issues started with nobody watching)', ...runLines(runs, tag), '');
 
-  out.push('## Issue stories (issues that moved since the last brief, are due, or are in progress)');
+  out.push('## Issue stories (the user\'s issues that moved since the last brief, are due, or are in progress)');
   for (const i of [...open, ...closedSince, ...verify]) if (storied.has(i.number)) { out.push(story(i), ''); storied.delete(i.number); }
 
-  out.push('## Other open issues (one line each)');
+  out.push('## The user\'s other open issues (one line each)');
   for (const i of open) if (!comments.has(i.number)) out.push(`- ${head(i)}, last update ${ago(now, i.updated_at)} days ago`);
   out.push('');
 
-  out.push('## Pull requests updated since the last brief');
+  out.push('## The user\'s pull requests updated since the last brief');
   if (!pulls.length) out.push('none');
-  for (const p of pulls) {
-    const state = p.merged_at ? `merged ${p.merged_at.slice(0, 16).replace('T', ' ')}` : p.state === 'open' ? (p.draft ? 'open, draft' : 'open') : 'closed unmerged';
-    out.push(`- PR #${p.number} ${p.title} (${state}): ${clip((p.body ?? '').replace(/\s+/g, ' '), 300)}`);
-  }
-  out.push('', '## Commits on the default branch since the last brief');
+  for (const p of pulls) out.push(`- ${pull(p)}: ${clip((p.body ?? '').replace(/\s+/g, ' '), 300)}`);
+  out.push('', '## The user\'s commits on the default branch since the last brief');
   out.push(...(commits.length ? commits.map(c => `- ${c.sha.slice(0, 7)} ${c.commit.message.split('\n')[0]}`) : ['none']));
+
+  if (others) out.push('', ...besides(others, { now, since, ref, pull }));
   return out.join('\n');
+}
+
+// What other people did in the repo, for the brief's last lines: enough to know what
+// else is moving, never the stories.
+const SHOWN = 30;
+function besides({ pulls, commits, unassigned, assigned }, { now, since, ref, pull }) {
+  const out = ['## Besides the user\'s work (other people\'s; only for the "Besides yours" lines)'];
+  const more = list => (list.length > SHOWN ? [`…and ${list.length - SHOWN} more`] : []);
+  const list = (title, items, fmt) => items.length && out.push(`${title}:`, ...items.slice(0, SHOWN).map(fmt), ...more(items));
+  list('Pull requests by others, updated since the last brief', pulls, p => `- ${pull(p)}, by ${p.user?.login ?? '?'}`);
+  list('Commits by others on the default branch since the last brief', commits,
+    c => `- ${c.commit.message.split('\n')[0]} (${c.author?.login ?? c.commit.author?.name ?? '?'})`);
+  list('Open issues assigned to nobody', unassigned,
+    i => `- ${ref(i.number)} ${i.title}, by ${i.user?.login ?? '?'}, opened ${i.created_at.slice(0, 10)}, last update ${ago(now, i.updated_at)} days ago`);
+  const moved = assigned.filter(i => Date.parse(i.updated_at) >= since.getTime());
+  if (assigned.length) out.push(`Open issues assigned to someone else: ${assigned.length}${moved.length ? `; moved since the last brief: ${moved.slice(0, SHOWN).map(i => `${ref(i.number)} ${i.title}`).join('; ')}` : ''}.`);
+  if (out.length === 1) out.push('nothing since the last brief');
+  return out;
+}
+
+// A project's material: its one repo's, or a part for each of its repos.
+export function projectMaterial(parts) {
+  if (parts.length === 1) return parts[0].text;
+  return parts.map(p => `# Repo ${p.short} (${p.repo}), checked out at ${p.checkout.replace(HOME, '~')}\n\n${p.text}`).join('\n\n');
 }
 
 // Telegram HTML: escape, turn the small Markdown subset the prompt allows (**bold**,
 // `code`, "- " bullets) into Telegram's, link `#123` (GitHub redirects an issue URL to
-// the PR when it is one) and keep the session line copyable.
+// the PR when it is one) and keep the session line copyable. In a project of several
+// repos an issue is written with its repo's short name, `front#123`, and links there;
+// a bare `#123` is the first repo's.
 export function toTelegram(sections) {
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const md = s => s
@@ -149,9 +211,15 @@ export function toTelegram(sections) {
     .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
     .replace(/^[ \t]*[-*] /gm, '• ');
   return sections.map(s => {
-    const body = md(esc(s.text)).replace(/(^|[\s([])#(\d+)\b/g, (_, pre, n) => `${pre}<a href="https://github.com/${s.repo}/issues/${n}">#${n}</a>`);
+    const link = (repo, n, text) => `<a href="https://github.com/${repo}/issues/${n}">${text}</a>`;
+    const body = md(esc(s.text))
+      .replace(/(^|[\s([])([\w.-]+)#(\d+)\b/g, (all, pre, short, n) => {
+        const r = (s.repos ?? []).find(x => x.short === short);
+        return r ? `${pre}${link(r.repo, n, `${short}#${n}`)}` : all;
+      })
+      .replace(/(^|[\s([])#(\d+)\b/g, (_, pre, n) => `${pre}${link(s.repo, n, `#${n}`)}`);
     // Where to go on with the session: its tab in Orca when it was left there, else the command.
-    const resume = s.orcaTab ? `\nGo on in Orca: ${esc(s.name)} › ${esc(s.orcaTab)}`
+    const resume = s.orcaTab ? `\nGo on in Orca: ${esc(s.repos?.[0]?.short ?? s.name)} › ${esc(s.orcaTab)}`
       : s.sessionId ? `\n<code>cd ${esc(s.checkout.replace(HOME, '~'))} &amp;&amp; claude --resume ${s.sessionId}</code>` : '';
     return `<b>${esc(s.title)}</b>\n${body}${resume}`;
   }).join('\n\n');
@@ -214,6 +282,11 @@ async function gh(token, path, tries = 5) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// The GitHub login the token belongs to: the user, whose work is what is assigned to
+// that login. It is asked of GitHub at each start and printed with the settings in use
+// (dispatch.mjs), so it is the same account the agents open and assign issues with.
+export const whoAmI = async token => (await gh(token, '/user')).login;
+
 export async function all(token, path) {
   const out = [];
   for (let page = 1; ; page++) {
@@ -223,19 +296,23 @@ export async function all(token, path) {
   }
 }
 
-async function gather(token, { repo }, since, now) {
+// One repo of a project, read whole and then split into the user's work and the rest.
+async function gatherRepo(token, { repo }, since, now, me) {
   const iso = since.toISOString();
   const noPR = list => list.filter(i => !i.pull_request);
-  const [open, recent, verify, pulls, commits] = await Promise.all([
+  const [everyOpen, recent, everyVerify, everyPull, everyCommit] = await Promise.all([
     all(token, `/repos/${repo}/issues?state=open`).then(noPR),
     all(token, `/repos/${repo}/issues?state=closed&since=${iso}`).then(noPR),
     all(token, `/repos/${repo}/issues?state=closed&labels=verify`).then(noPR),
     gh(token, `/repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=50`),
     gh(token, `/repos/${repo}/commits?since=${iso}&per_page=50`),
   ]);
-  const closedSince = recent.filter(i => Date.parse(i.closed_at) >= since.getTime());
-  const facts = summarize({ open, closed: closedSince, verify, now, tz: TZ });
   const moved = i => Date.parse(i.updated_at) >= since.getTime();
+  const everyClosed = recent.filter(i => Date.parse(i.closed_at) >= since.getTime());
+  const everyRecentPull = everyPull.filter(moved);
+  const { open, closed: closedSince, verify, pulls, commits, noAssignee, others } =
+    split({ open: everyOpen, closed: everyClosed, verify: everyVerify, pulls: everyRecentPull, commits: everyCommit }, me);
+  const facts = { ...summarize({ open, closed: closedSince, verify, now, tz: TZ }), noAssignee };
   const pick = [
     ...facts.due, ...facts.verifyDue, ...facts.quiet,
     ...open.filter(moved), ...closedSince, ...verify.filter(moved),
@@ -243,9 +320,21 @@ async function gather(token, { repo }, since, now) {
   ].map(i => i.number);
   const storied = [...new Set(pick)].slice(0, MAX_STORIES);
   const comments = new Map(await Promise.all(storied.map(async n => [n, await all(token, `/repos/${repo}/issues/${n}/comments`)])));
-  const recentPulls = pulls.filter(p => Date.parse(p.updated_at) >= since.getTime());
-  const activity = open.some(moved) || closedSince.length > 0 || recentPulls.length > 0 || commits.length > 0;
-  return { open, closedSince, verify, comments, pulls: recentPulls, commits, facts, activity };
+  // Anything that moved makes the repo speak, other people's work included: the brief
+  // says in a few lines what else went on in a repo the user shares.
+  const activity = everyOpen.some(moved) || everyClosed.length > 0 || everyRecentPull.length > 0 || everyCommit.length > 0;
+  return { open, closedSince, verify, comments, pulls, commits, facts, others, activity };
+}
+
+// Every repo of the project. `parts` keeps each repo's own lists, for its part of the
+// material; the lists beside it are the project's, for deciding whether it speaks and
+// for the fallback when the session fails.
+async function gather(token, project, since, now, me) {
+  const parts = [];
+  for (const r of reposOf(project)) parts.push({ ...r, g: await gatherRepo(token, r, since, now, me) });
+  const every = key => parts.flatMap(p => p.g[key]);
+  const facts = Object.fromEntries(['due', 'verifyDue', 'quiet'].map(k => [k, parts.flatMap(p => p.g.facts[k].map(i => ({ ...i, ref: `${p.tag}#${i.number}` })))]));
+  return { parts, open: every('open'), verify: every('verify'), facts, activity: parts.some(p => p.g.activity), stories: parts.reduce((n, p) => n + p.g.comments.size, 0) };
 }
 
 function stateFor(name) {
@@ -280,14 +369,19 @@ function leaveInOrca(cfg, sessionId, model, day) {
   }
 }
 
+// The session runs in the checkout of the project's first repo, and can read the
+// checkouts of its other repos.
 function runAgent(cfg, prompt, model) {
+  const [first, ...rest] = cfg.repos.map(r => r.checkout);
   // So `git log origin/HEAD` in the session sees what was merged overnight.
-  spawnSync('git', ['fetch', '-q', 'origin'], { cwd: cfg.checkout, timeout: 60 * 1000 });
+  for (const dir of [first, ...rest]) spawnSync('git', ['fetch', '-q', 'origin'], { cwd: dir, timeout: 60 * 1000 });
   const sessionId = randomUUID();
   const r = spawnSync('claude', [
     '-p', '--session-id', sessionId, '--output-format', 'json', '--model', model,
     ...PERMISSIONS,
-  ], { cwd: cfg.checkout, input: prompt, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 60 * 60 * 1000 });
+    // Last, because it takes every argument after it as a directory.
+    ...(rest.length ? ['--add-dir', ...rest] : []),
+  ], { cwd: first, input: prompt, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 60 * 60 * 1000 });
   let out;
   try { out = JSON.parse(r.stdout); } catch { out = null; }
   if (r.status !== 0 || !out || out.is_error) {
@@ -317,6 +411,17 @@ async function postTelegram(text, html) {
   if (!res.ok) throw new Error(`Telegram sendMessage → ${res.status}: ${(await res.text()).slice(0, 300)}`);
 }
 
+// What the prompt says the brief is about, and, for a project of several repos, how
+// to work across them.
+export function subject(project) {
+  if (project.repos.length === 1) return { what: `the ${project.repo} repo`, several: '' };
+  const [first, ...rest] = project.repos;
+  return {
+    what: `the ${project.title} project, which is spread over the repos ${project.repos.map(r => r.repo).join(' and ')}`,
+    several: `**Several repos.** The material has a part for each repo. Refer to an issue or a pull request with its repo's short name in front, as the material does (\`${rest[0].short}#12\`, \`PR ${first.short}#3\`): a bare \`#12\` would not say which repo. You are in the checkout of ${first.repo}; ${rest.map(r => `${r.repo} is at \`${r.checkout.replace(HOME, '~')}\``).join(', ')}. Each repo's own AGENTS.md says how that repo works (its checks, its releases, how to reach production, who else works in it), so read the one of the repo a check belongs to. \`gh\` works on the repo of the folder it is run in: pass \`-R owner/name\` for another.\n\n`,
+  };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const send = args.includes('--send');
@@ -327,16 +432,19 @@ async function main() {
   const token = githubToken();
   const template = readFileSync(join(HERE, 'prompt.md'), 'utf8');
   const config = loadConfig();
-  const repos = config.projects.filter(r => !only.length || only.includes(r.name) || only.includes(r.repo));
+  const projects = chosen(config.projects, only);
+  // Asked once. When GitHub cannot say, no project has material, and each is still briefed.
+  const me = await whoAmI(token).catch(e => { console.error(`could not ask GitHub whose token this is: ${e.message}`); return null; });
 
-  // Every repo's material is read before any agent runs, so a long session cannot leave
-  // the next repo's reads on stale connections.
+  // Every project's material is read before any agent runs, so a long session cannot
+  // leave the next project's reads on stale connections.
   const gathered = [];
-  for (const cfg of repos) {
+  for (const cfg of projects) {
     const state = stateFor(cfg.name);
     const since = state.since ?? new Date(now.getTime() - DAY);
     try {
-      gathered.push({ cfg, state, since, g: await gather(token, cfg, since, now) });
+      if (!me) throw new Error('GitHub did not say whose token this is');
+      gathered.push({ cfg, state, since, g: await gather(token, cfg, since, now, me) });
     } catch (e) {
       // Still briefed: the agent reads the issues itself.
       console.error(`${cfg.name}: could not read GitHub: ${e.message}${e.cause ? ` (${e.cause.code ?? e.cause.message})` : ''}; the agent reads it instead`);
@@ -349,22 +457,25 @@ async function main() {
   for (const { cfg, state, since, g, error } of gathered) {
     // Runs that ended since the last brief; one still going is in the next brief.
     const runs = readRuns(cfg.name).filter(r => Date.parse(r.ended) >= since.getTime());
+    // A run is recorded with its repo in a project of several; one without is the first repo's.
+    const runsOf = part => runs.filter(r => (r.repo ?? cfg.repos[0].short) === part.short);
     const reasons = g ? shouldBrief({ since, now, tz: TZ, activity: g.activity, open: g.open, verify: g.verify, runs }) : ['material unavailable'];
     if (!reasons.length && !force) { console.error(`${cfg.name}: quiet, skipped`); continue; }
     const body = g
-      ? material({ now, since, ...g, runs })
-      : `${runs.length ? `Unattended runs since the last brief:\n${runLines(runs).join('\n')}\n\n` : ''}The script could not read GitHub for this repo (${error}), so there is no material. Read it yourself with \`gh\`: the open issues, the issues and PRs updated since the last brief, and the closed issues labelled \`verify\`, with the comments of those that matter. Mention in one line that the brief was put together without the usual material.`;
+      ? projectMaterial(g.parts.map(p => ({ ...p, text: material({ now, since, tag: p.tag, ...p.g, runs: runsOf(p) }) })))
+      : `${runs.length ? `Unattended runs since the last brief:\n${runLines(runs).join('\n')}\n\n` : ''}The script could not read GitHub for ${cfg.repos.map(r => r.repo).join(' and ')} (${error}), so there is no material. Read it yourself with \`gh\`: the open issues assigned to the user (\`--assignee @me\`), their issues and PRs updated since the last brief, and their closed issues labelled \`verify\`, with the comments of those that matter. Mention in one line that the brief was put together without the usual material.`;
+    const { what, several } = subject(cfg);
     const prompt = template
-      .replaceAll('{{REPO}}', cfg.repo).replace('{{TODAY}}', localDate(now, TZ))
+      .replaceAll('{{SUBJECT}}', () => what).replace('{{SEVERAL}}', () => several).replace('{{TODAY}}', localDate(now, TZ))
       .replace('{{SINCE}}', state.since ? since.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never (this is the first)')
-      .replace('{{MATERIAL}}', `${body}\n\n## The previous briefs\n${state.previous.join('\n\n') || 'none'}`);
+      .replace('{{MATERIAL}}', () => `${body}\n\n## The previous briefs\n${state.previous.join('\n\n') || 'none'}`);
     if (dry) {
       const file = join(STATE, cfg.name, 'prompt.txt');
       writeFileSync(file, prompt);
       console.error(`${cfg.name}: would brief (${reasons.join(', ') || 'forced'}); prompt in ${file}`);
       continue;
     }
-    console.error(`${cfg.name}: briefing (${reasons.join(', ') || 'forced'}), ${g?.comments.size ?? 0} stories, ${Math.round(prompt.length / 1000)}k chars of material`);
+    console.error(`${cfg.name}: briefing (${reasons.join(', ') || 'forced'}), ${g?.stories ?? 0} stories, ${Math.round(prompt.length / 1000)}k chars of material`);
     try {
       const a = runAgent(cfg, prompt, config.brief.model);
       console.error(`${cfg.name}: ${config.brief.model}, ${a.turns} turns, $${a.cost?.toFixed(2)}`);
@@ -376,7 +487,7 @@ async function main() {
     } catch (e) {
       // Never silent: the label facts go out instead.
       const f = g?.facts ?? { due: [], verifyDue: [], quiet: [] };
-      const lines = [...f.due.map(i => `#${i.number} recheck ${i.recheck}`), ...f.verifyDue.map(i => `#${i.number} verify due ${i.on}`), ...f.quiet.map(i => `#${i.number} quiet ${i.days} days`)];
+      const lines = [...f.due.map(i => `${i.ref} recheck ${i.recheck}`), ...f.verifyDue.map(i => `${i.ref} verify due ${i.on}`), ...f.quiet.map(i => `${i.ref} quiet ${i.days} days`)];
       sections.push({ ...cfg, text: `(the agent run failed: ${e.message})\n${g ? lines.join('\n') || 'Nothing due.' : `GitHub could not be read either: ${error}`}` });
     }
   }

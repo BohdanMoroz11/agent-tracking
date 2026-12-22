@@ -46,3 +46,15 @@ test('runs count against the day they started on, in the local zone', () => {
   assert.equal(startedOn(runs, '2026-12-07', TZ), 2); // 01:30 and 02:10 in Kyiv
   assert.equal(startedOn(runs, '2026-12-08', TZ), 1);
 });
+
+test('in a project of several repos the queue is one, and each issue keeps the repo it is in', () => {
+  const first = { name: 'a', order: 0, tag: 'api', repo: 'o/api' }, second = { name: 'a', order: 0, tag: 'front', repo: 'o/front' }, other = { name: 'b', order: 1, tag: '', repo: 'o/b' };
+  const p3 = issue(['bug', 'p3', 'gate:auto']);
+  const p1 = issue(['bug', 'p1', 'gate:auto']);
+  const later = issue(['bug', 'p1', 'gate:auto']);
+  const q = queue([{ cfg: other, open: [later] }, { cfg: first, open: [p3] }, { cfg: second, open: [p1] }]);
+  // By priority across the project's repos, before the next project.
+  assert.deepEqual(q.map(x => [x.cfg.repo, x.issue.number]), [['o/front', p1.number], ['o/api', p3.number], ['o/b', later.number]]);
+  // The limit is the project's, whichever repo the issues are in.
+  assert.deepEqual(pick(q, { a: 1, b: 1 }).map(x => x.cfg.repo), ['o/front', 'o/b']);
+});

@@ -99,3 +99,31 @@ test('the Jira mirror\'s notice is never taken as where an issue stands', () => 
   assert.equal(statusComment([c('Mirrored to Jira as [CFL20-9](https://x).')]), undefined);
   assert.equal(statusComment([]), undefined);
 });
+
+test('a project of several repos has a part for each, with the repo in front of every number', () => {
+  const project = { name: 'assistant', title: 'Acme Assistant', repo: 'acme/api', repos: [{ repo: 'acme/api' }, { repo: 'acme/web-front' }] };
+  const part = (tag, extra) => ({ repo: `acme/${tag}`, tag, updated: [], now: [], commits: [], runs: [], lastComment: new Map(), ...extra });
+  const parts = [
+    part('api', { updated: [pr(4, { state: 'closed', closed_at: '2026-12-16T10:00:00Z', pull_request: { merged_at: '2026-12-16T10:00:00Z' }, title: 'chat endpoint' })] }),
+    part('web-front', {
+      updated: [issue(12, { state: 'closed', state_reason: 'completed', closed_at: '2026-12-16T09:00:00Z', title: 'chat panel' })],
+      now: [issue(13, { title: 'message list', labels: [{ name: 'now' }] })],
+      unassigned: [issue(14, { title: 'typo on the login page', user: { login: 'dana' } })],
+      slips: [issue(15, { title: 'empty state' })],
+      runs: [{ issue: 13, title: 'message list', outcome: 'stopped', detail: 'needs the design' }],
+    }),
+  ];
+  const text = projectMaterial({ cfg: project, since, asOf: '2026-12-16T13:30:00Z', parts });
+  assert.match(text, /^## assistant\n\(acme\/api and acme\/web-front; called "Acme Assistant"\)\nIn acme\/api \(its issues and pull requests are written `api#12`\):\nPull requests merged[^\n]*:\n- PR api#4 chat endpoint: /);
+  assert.match(text, /In acme\/web-front \([^\n]*`web-front#12`\):\nIssues closed:\n- web-front#12 chat panel \[no labels\], closed as done\./);
+  assert.match(text, /- web-front#13 message list: the run stopped because the issue needs the user: needs the design\./);
+  assert.match(text, /In progress \(`now`\):\n- web-front#13 message list \[now\]/);
+  assert.match(text, /Issues the user or their agents opened and assigned to nobody \([^\n]*\):\n- web-front#15 empty state \[no labels\]: body\n/);
+  assert.match(text, /New issues from other people, assigned to nobody \(not the user's work yet\):\n- web-front#14 typo on the login page \[no labels\], by dana: body$/);
+  assert.doesNotMatch(text, /(^|[\s(])#\d/m);
+  // A repo with nothing has no part, and a project with nothing says so once.
+  assert.doesNotMatch(projectMaterial({ cfg: project, since, asOf: since.toISOString(), parts: [parts[0], part('web-front')] }), /In acme\/web-front/);
+  assert.match(projectMaterial({ cfg: project, since, asOf: since.toISOString(), parts: [part('api'), part('web-front')] }), /called "Acme Assistant"\)\nNothing happened, and nothing is `now`\.$/);
+  // The plain list, when the session fails.
+  assert.deepEqual(fallback([{ cfg: project, g: { since, parts } }]).map(x => x.text), ['- Merged PR api#4 chat endpoint\n- Closed web-front#12 chat panel\n- Now: web-front#13 message list']);
+});

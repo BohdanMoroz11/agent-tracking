@@ -7,7 +7,7 @@ The issue is labelled `gate:auto`: someone judged that it can be done without a 
 - If it is already fixed or no longer applies, comment the evidence, close the issue, and stop.
 - If the cause is not known yet, find it before you plan a fix. A body that guesses a cause is a guess.
 
-**Stop when it turns out not to be `gate:auto`.** That is when a decision is left that changes what gets built, when the cause you found makes the fix a different job from the one the issue describes, when the work means changing production directly and not through a pull request, or when it needs someone outside. Then:
+**Stop when it turns out not to be `gate:auto`.** That is when a decision is left that changes what gets built, when the cause you found makes the fix a different job from the one the issue describes, when the work means changing production directly and not through a pull request, when the change it needs is in another repo (your worktree is of this repo only), or when it needs someone outside. Then:
 
 1. comment on the issue what you found and exactly what is needed from the user (the question with its options, or the step that is theirs);
 2. replace `gate:auto` with `gate:manual`, comment `gate: auto → manual: <why>`, and take `now` off;

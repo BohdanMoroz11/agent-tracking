@@ -48,6 +48,7 @@ node ~/projects/agent-tracking/install.mjs $DIR
 
 `install` writes three workflows (`tracking-jira-sync.yml`, `tracking-on-close.yml`, which clears an issue's state when it closes, and `tracking-issue-link.yml`, a non-blocking warning on a PR that references no issue), removes the ones the kit no longer ships, and puts the shared rules into `AGENTS.md`. Give the repo a PR template with a `Fixes #` line if it has none. Then, by hand or with an agent:
 
+- **A repo other people work in too** is installed another way: see [A repo shared with other people](#a-repo-shared-with-other-people) below.
 - **Fill in "Work tracking in this repo"** in `AGENTS.md`: the Jira key, and what `p1` and `p2` mean for *this* product. `p1` is "someone is harmed right now" in its terms: money, data, a customer, a lost lead.
 - **Other agent entry points:** if the repo has `.cursor/rules/`, add a one-line rule that points to AGENTS.md → Work tracking. A `CLAUDE.md` or `.github/copilot-instructions.md` that symlinks to `AGENTS.md` needs nothing.
 - **Remove the old tracking rules** from `AGENTS.md`, if it has any: a STATUS file to read first, check-in rituals, backlog docs to update.
@@ -109,6 +110,8 @@ echo "$REPO 2" >> ~/.config/agent-tracking/config      # runs a day; or: owner/n
 node ~/projects/agent-tracking/brief/brief.mjs --repo $REPO --force     # one brief now, printed, not sent
 ```
 
+A project whose parts are separate repos is one `project` line with its repos indented below it, instead of a line per repo: see [A project of several repos](#a-project-of-several-repos).
+
 The printed run already does the due checks, so it may comment on issues. From now on the repo is in the 08:00 brief whenever something happened or came due, and its `gate:auto` issues are in the queue of the unattended runs (`node ~/projects/agent-tracking/dispatch/dispatch.mjs` prints it).
 
 ### Done when
@@ -117,6 +120,60 @@ The printed run already does the due checks, so it may comment on issues. From n
 - `discover` says `ready`, the backfill has run, and a test issue edit shows up in Jira within a minute.
 - The repo is in `~/.config/agent-tracking/config`, and a printed brief for it reads right.
 - The repo's docs no longer hold any status.
+
+## A project of several repos
+
+For a product whose parts are separate repos: a frontend in one, its service in another. It is one project in the brief, the digest and the runs ([how it works](HOW-IT-WORKS.md#a-project-of-several-repos)).
+
+1. **Install each repo** as above (or as a [shared repo](#a-repo-shared-with-other-people), when other people work in it), and have a checkout of each on the devbox.
+2. **In each repo's "Work tracking in this repo" section,** fill in "Other repos of this project": name the others with their checkouts, and say which repo an issue goes to when the work is not clearly in one repo's code. Use the same answer in all of them.
+3. **The settings file:** one `project` line and the repos indented below it, the one the brief's session should start in first. A repo that was listed on its own before moves under it.
+
+   ```
+   project  assistant  0  Acme Assistant
+     acme/assistant-api
+     acme/web-front  ~/work/web-front
+   ```
+
+   `node ~/projects/agent-tracking/dispatch/dispatch.mjs` prints it as `assistant (0 a day, in assistant-api and web-front)`, or says what is wrong with the lines.
+4. **One brief, printed:** `node ~/projects/agent-tracking/brief/brief.mjs --repo assistant --force`.
+
+A project that was one repo and is renamed by this (its `project` name differs from the repo's) starts with empty state under the new name: its next brief covers the last 24 hours.
+
+## A repo shared with other people
+
+For a repo where a team works and tracks its work its own way, and only the user's part follows this kit ([how it works](HOW-IT-WORKS.md#a-repo-shared-with-other-people)). Agree it with the team first: it adds a section to their `AGENTS.md`, one workflow and some labels.
+
+```bash
+node ~/projects/agent-tracking/install.mjs $DIR --rules-file AGENTS.tracking.md
+~/projects/agent-tracking/labels.sh $REPO          # without --prune-defaults: the team's labels stay
+```
+
+`labels.sh` deletes nothing, but a label the repo already has under one of the kit's names (`bug`, usually) gets the kit's colour and description.
+
+- **The section at the start of `AGENTS.md`** ("Work tracking: read this first"): fill in whose work the rules are for, and put it into the language of the file. It is never rewritten, only the comment line above it has to stay.
+- **`AGENTS.tracking.md`:** fill in the part on the shared repo (who else works here and where their work is tracked) and "Work tracking in this repo". The repo's own rules, its checks, its branches, how it is released, go there or stay in `AGENTS.md`; none of it goes into the settings file.
+- **No Jira mirror and no pull request check** are installed: both would act on everybody's work.
+- **Updating later** is `node install.mjs $DIR` with no option: it finds the rules file through the section in `AGENTS.md`.
+
+Only the issues assigned to the user are theirs there, so an issue the team opens is never picked up by a run, and shows in the brief's "Besides yours" lines until somebody has it.
+
+## Assigning the work in a project that is already installed
+
+The user's work is what is assigned to them ([Whose work](HOW-IT-WORKS.md#whose-work)). A project installed before that rule has its issues assigned to nobody, and the brief and the runs would find nothing in it. Do this **before** pulling the version of the kit with the rule on the devbox.
+
+1. **Re-install** on a branch, for the new rules in `AGENTS.md`: `node ~/projects/agent-tracking/install.mjs $DIR`.
+2. **Assign what is open, what is closed but still to verify, and what was closed in the last days** (so that the next brief and digest still count it as done by you). In a repo that is yours alone, everything with no assignee:
+
+   ```bash
+   for state in "--state open" "--state closed --label verify" "--state closed --search closed:>$(date -d '3 days ago' +%F)"; do
+     gh issue list -R $REPO $state -L 1000 --json number,assignees --jq '.[] | select(.assignees | length == 0) | .number' \
+       | xargs -r -n1 -I{} gh issue edit {} -R $REPO --add-assignee @me
+   done
+   ```
+
+   In a shared repo, only your own: add `--author @me` to the `gh issue list`, and assign the rest by hand. Assigning sends no Jira event, and the mirror keeps its own assignee.
+3. **Check:** `node ~/projects/agent-tracking/dispatch/dispatch.mjs` names the account it takes work for, and lists any `gate:auto` issue still assigned to nobody.
 
 ## Turning on gates in a project that is already installed
 
@@ -143,7 +200,7 @@ A project installed before the gates existed has no gate labels, and its issues 
   ```
 
   A breaking change (new required inputs, renamed secrets) goes to `v2`, and each project moves when it re-installs.
-- **Templates** (the workflows, the AGENTS.md block): re-run `node install.mjs $DIR` in each project and commit the result. The project's own "Work tracking in this repo" section is never overwritten.
+- **Templates** (the workflows, the AGENTS.md block): re-run `node install.mjs $DIR` in each project and commit the result. The project's own "Work tracking in this repo" section is never overwritten, and neither is the section at the start of a shared repo's `AGENTS.md`.
 
 ## Troubleshooting
 
@@ -151,6 +208,7 @@ A project installed before the gates existed has no gate labels, and its issues 
 - **`no transition to "Blocked"`:** the Jira workflow lacks the status, or has no transition to it. See step 1.
 - **`Jira refused the priority field`:** Priority is not on that issue type's layout. The sync carries on without it.
 - **A duplicate Jira issue:** each GitHub issue gets a `Mirrored to Jira as KEY` comment, and the sync follows it. Deleting that comment makes the next event create a second issue.
+- **The brief says nothing is yours, or no run starts:** the issues are assigned to nobody. See [Assigning the work in a project that is already installed](#assigning-the-work-in-a-project-that-is-already-installed).
 - **No brief one day:** see [HOW-IT-WORKS.md → When the brief doesn't arrive](HOW-IT-WORKS.md#when-the-brief-doesnt-arrive). There is none at the weekend.
 - **An unattended run failed:** the Telegram alert has the log lines, and the issue has a comment saying where its session is (a workspace in Orca, or a resume command). The issue is `gate:manual` now. To let it run again, set it back to `gate:auto` and remove what the run worked in: the workspace `auto-<issue>` in Orca, or with `orca off`, in the repo's checkout, `git worktree remove --force ~/.local/share/agent-tracking/worktrees/<repo>/<issue> && git branch -D auto/<issue>`.
 - **"Orca is not running on this machine, so nothing was started":** Orca's server on the devbox is down, usually after a reboot. Open the Orca app and connect to the devbox; the runs start again the next night, or now with `node dispatch/dispatch.mjs --run`.

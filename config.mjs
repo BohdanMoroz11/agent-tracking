@@ -4,7 +4,9 @@
 // into the timers. scheduler/config.example is the file with every setting explained.
 //
 //   brief-model  fable                    a setting: name, value
-//   owner/name   2  [checkout]  [title]   a project: runs a day, then the optional parts
+//   owner/name   2  [checkout]  [title]   a project of one repo: runs a day, then the optional parts
+//   project  name  2  [title]             a project of several repos, each on an indented
+//     owner/name  [checkout]              line below it
 //
 // The projects are in priority order: the first one's runs start first.
 import { existsSync, readFileSync } from 'node:fs';
@@ -35,35 +37,82 @@ const SETTINGS = {
   'runs-worktrees': ['runs', 'worktrees', v => (v ? home(v) : undefined)],
 };
 
+// A repo of a project: where its issues are, and where it is checked out.
+const repoOf = (key, checkout) => {
+  const short = key.split('/')[1];
+  return { repo: key, short, checkout: home(checkout ?? `~/projects/${short}`) };
+};
+
 // `problems` lists what is wrong with the file, in words for the user; a file with
 // problems is not used.
+//
+// A project is `{ name, title, order, runs, repos }`, each repo `{ repo, short,
+// checkout }`. Most have one repo. The project's own `repo` and `checkout` are its
+// first repo's: where its sessions run and where a bare `#12` points.
 export function parseConfig(text) {
   const config = { use: {}, brief: {}, standup: {}, runs: {}, projects: [], problems: [] };
-  for (const line of text.split('\n').map(l => l.replace(/#.*/, '').trim()).filter(Boolean)) {
+  let group = null; // the `project` line that the indented repos below it belong to
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/#.*/, '').trim();
+    if (!line) continue;
     const [key, ...rest] = line.split(/\s+/);
-    if (key.includes('/')) {
+    if (key.includes('/') && /^\s/.test(raw)) {
+      if (!group) config.problems.push(`${key}: indented, so it is a repo of a project, but there is no "project" line above it`);
+      else if (rest.length > 1 || /^\d+$/.test(rest[0] ?? '')) config.problems.push(`${key}: a repo under a project takes only its checkout; the runs a day and the title are on the "project" line`);
+      else group.repos.push(repoOf(key, rest[0]));
+      continue;
+    }
+    group = null;
+    if (key === 'project') {
+      const [name, runs, ...title] = rest;
+      group = { name, order: config.projects.length, runs: Number(runs), title: title.join(' ') || name, repos: [] };
+      // A line that cannot be used still takes the repos below it, so they are not reported one by one.
+      if (!name || !/^[\w.-]+$/.test(name)) config.problems.push(`"${line}": a project line is "project <name> <runs a day> [title]", the name without spaces or slashes`);
+      else if (count(0)(runs ?? '') === undefined) config.problems.push(`project ${name}: the runs a day must be a number after the name (0 for none), like "project ${name} 2"`);
+      else config.projects.push(group);
+    } else if (key.includes('/')) {
       const [runs, checkout, ...title] = rest;
       const name = key.split('/')[1];
-      if (count(0)(runs ?? '') === undefined) { config.problems.push(`${key}: the runs a day must be a number after the name (0 for none), like "${key} 2"`); continue; }
-      config.projects.push({
-        repo: key, name, order: config.projects.length, runs: Number(runs),
-        checkout: home(checkout ?? `~/projects/${name}`),
-        title: title.join(' ') || name,
-      });
+      if (count(0)(runs ?? '') === undefined) { config.problems.push(`${key}: the runs a day must be a number after the name (0 for none), like "${key} 2"; a repo of a project of several repos goes on an indented line under its "project" line`); continue; }
+      config.projects.push({ name, order: config.projects.length, runs: Number(runs), title: title.join(' ') || name, repos: [repoOf(key, checkout)] });
     } else if (SETTINGS[key]) {
       const [section, field, read] = SETTINGS[key];
       const value = read(rest.join(' '));
       if (value === undefined) config.problems.push(`${key}: "${rest.join(' ')}" is not a value it takes`);
       else config[section][field] = value;
     } else {
-      config.problems.push(`"${line}": not a setting (${Object.keys(SETTINGS).join(', ')}) and not a project (owner/name)`);
+      config.problems.push(`"${line}": not a setting (${Object.keys(SETTINGS).join(', ')}) and not a project (owner/name, or a "project" line with its repos indented below it)`);
     }
   }
   for (const [key, [section, field]] of Object.entries(SETTINGS)) {
     if (config[section][field] === undefined && !config.problems.some(p => p.startsWith(`${key}:`))) config.problems.push(`${key}: missing`);
   }
+  const seen = new Set();
+  for (const p of config.projects) {
+    if (!p.repos.length) { config.problems.push(`project ${p.name}: no repos under it; put each on an indented line below, like "  owner/name"`); continue; }
+    // State is kept under the project's name, and a repo's issues belong to one project.
+    for (const id of [`project ${p.name}`, ...p.repos.map(r => r.repo)]) {
+      if (seen.has(id)) config.problems.push(`${id}: listed twice`);
+      seen.add(id);
+    }
+    Object.assign(p, { repo: p.repos[0].repo, checkout: p.repos[0].checkout });
+  }
   return config;
 }
+
+// A project's repos, each carrying what it needs of the project: the name its state
+// and its daily limit are kept under, and its place in the order. `tag` is how an
+// issue of that repo is told from another repo's in the same project (`front#12`);
+// a project of one repo needs none.
+export const reposOf = project => project.repos.map(r => ({
+  ...r, name: project.name, title: project.title, order: project.order, runs: project.runs,
+  tag: project.repos.length > 1 ? r.short : '',
+}));
+
+// The projects named on the command line (`--repo`), by project name or by one of
+// their repos; all of them when none is named.
+export const chosen = (projects, only) => projects.filter(p => !only.length
+  || only.some(o => o === p.name || p.repos.some(r => r.short === o || r.repo === o)));
 
 export function loadConfig(file = CONFIG_FILE) {
   if (!existsSync(file)) throw new Error(`no settings file at ${file}: copy scheduler/config.example there, or run scheduler/install.sh`);
@@ -80,7 +129,7 @@ export function describe(config) {
     `brief: workdays at ${brief.at} Kyiv, model ${brief.model}`,
     `standup digest: workdays at ${standup.at} Kyiv, model ${standup.model}`,
     `runs: workdays at ${runs.at} Kyiv, model ${runs.model}, ${runs.atOnce} at once, ${runs.hours} hours each at most, permission mode ${runs.permissionMode}${use.orca ? '' : `, worktrees in ${runs.worktrees.replace(HOME, '~')}`}`,
-    `projects, first goes first: ${projects.map(p => `${p.name} (${p.runs} a day)`).join(', ') || 'none'}`,
+    `projects, first goes first: ${projects.map(p => `${p.name} (${p.runs} a day${p.repos.length > 1 ? `, in ${p.repos.map(r => r.short).join(' and ')}` : ''})`).join(', ') || 'none'}`,
   ];
 }
 

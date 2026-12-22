@@ -1,12 +1,14 @@
-// Unattended runs: starts the issues labelled `gate:auto`, each in its own worktree
-// with its own Claude session, up to each project's daily limit. A run ends in a pull
+// Unattended runs: starts the user's issues labelled `gate:auto` (the ones assigned to
+// them), each in its own worktree with its own Claude session, up to each project's
+// daily limit. A project of several repos has one limit, and each run works in the
+// repo its issue is in. A run ends in a pull
 // request, in a stop (the issue needs the user after all, and is now `gate:manual`) or
 // in a close (it no longer applies). Nothing is merged or deployed. The morning brief
 // reports the runs. Started on workday nights by the devbox timer (HOW-IT-WORKS.md).
 //
 //   node dispatch/dispatch.mjs                # print the settings, the last runs and what would start; run nothing
 //   node dispatch/dispatch.mjs --run          # start them
-//   node dispatch/dispatch.mjs --repo myapp   # only this project (name or owner/name); repeatable
+//   node dispatch/dispatch.mjs --repo myapp   # only this project (its name, or one of its repos); repeatable
 //   node dispatch/dispatch.mjs --limit 5      # today's limit for every project, instead of the configured ones
 //
 // Everything it decides with is in ~/.config/agent-tracking/config (config.mjs): the
@@ -23,8 +25,8 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { all, githubToken, readRuns, runLine, runsFile } from '../brief/brief.mjs';
-import { CONFIG_FILE, describe, loadConfig, staleTimers } from '../config.mjs';
+import { all, githubToken, isMine, readRuns, runLine, runsFile, whoAmI } from '../brief/brief.mjs';
+import { chosen, CONFIG_FILE, describe, loadConfig, reposOf, staleTimers } from '../config.mjs';
 import { GATES, labelsOf, localDate } from '../digest/digest.mjs';
 import { closeSession, createWorkspace, markWorkspace, openSession, orcaReady, removeWorkspace, startSession, watchSession } from '../orca.mjs';
 
@@ -37,7 +39,8 @@ const DAY = 24 * 60 * 60 * 1000;
 
 // What may start, in order: `gate:auto` issues nobody is on and nothing holds back.
 // The projects go in the order of the settings file; within one, by priority and then
-// oldest first.
+// oldest first. `cfg` is one repo of a project (config.mjs, reposOf): it carries the
+// project's name, which the daily limit and the run records are kept under.
 export function queue(repos) {
   const prio = i => labelsOf(i).find(l => /^p[1-3]$/.test(l)) ?? 'p9';
   return repos.flatMap(({ cfg, open }) => open
@@ -93,26 +96,35 @@ function claude(cwd, prompt, sessionId, runs) {
   });
 }
 
+// Where the plain worktrees of a repo's runs go: under the project's name, and in a
+// project of several repos under the repo's too, because two repos both have a #5.
+const worktreesOf = (cfg, runs) => join(runs.worktrees, cfg.name, cfg.tag ?? '');
+// The runs of this repo. A project of one repo records none against its runs; in a
+// project of several, a record without one is from before the others joined: the first's.
+const runsOf = cfg => readRuns(cfg.name).filter(r => !cfg.tag || (r.repo ?? cfg.first) === cfg.tag);
+const issueRef = (cfg, number) => `${cfg.name} ${cfg.tag ?? ''}#${number}`;
+
 // Where a run of this issue worked, if that is still there: it is not started twice.
 const ranIn = (cfg, number, runs) => [
-  join(runs.worktrees, cfg.name, String(number)),
-  ...readRuns(cfg.name).filter(r => r.issue === number && r.worktree).map(r => r.worktree),
+  join(worktreesOf(cfg, runs), String(number)),
+  ...runsOf(cfg).filter(r => r.issue === number && r.worktree).map(r => r.worktree),
 ].find(existsSync);
 
 // Worktrees of closed issues are done with: merged, rejected or closed by the run.
 function prune(cfg, open, runs) {
   const openNumbers = new Set(open.map(i => String(i.number)));
-  const dir = join(runs.worktrees, cfg.name);
+  const dir = worktreesOf(cfg, runs);
   for (const n of existsSync(dir) ? readdirSync(dir) : []) {
-    if (openNumbers.has(n)) continue;
+    // Only issue folders: in a project of several repos its other repos' folders are beside them.
+    if (!/^\d+$/.test(n) || openNumbers.has(n)) continue;
     try {
       git(cfg.checkout, 'worktree', 'remove', '--force', join(dir, n));
       git(cfg.checkout, 'branch', '-D', `auto/${n}`);
-      console.error(`${cfg.name}: removed the worktree of #${n} (closed)`);
-    } catch (e) { console.error(`${cfg.name}: could not remove the worktree of #${n}: ${clip(e.stderr || e.message, 200)}`); }
+      console.error(`${issueRef(cfg, n)}: removed its worktree (closed)`);
+    } catch (e) { console.error(`${issueRef(cfg, n)}: could not remove its worktree: ${clip(e.stderr || e.message, 200)}`); }
   }
   // The same for the workspaces Orca made, with their tabs.
-  for (const r of readRuns(cfg.name)) {
+  for (const r of runsOf(cfg)) {
     if (!r.orca || openNumbers.has(String(r.issue)) || !existsSync(r.worktree)) continue;
     try {
       removeWorkspace(r.worktree);
@@ -178,7 +190,7 @@ function handOver({ cfg, issue }, run) {
 export async function runOne(pick, template, runs) {
   const { cfg, issue } = pick;
   const sessionId = randomUUID();
-  const run = { issue: issue.number, title: issue.title, started: new Date().toISOString(), sessionId, model: runs.model };
+  const run = { issue: issue.number, title: issue.title, ...(cfg.tag && { repo: cfg.tag }), started: new Date().toISOString(), sessionId, model: runs.model };
   let branch;
   try {
     if (runs.orca) {
@@ -191,28 +203,28 @@ export async function runOne(pick, template, runs) {
       branch = made.branch;
     } else {
       branch = `auto/${issue.number}`;
-      run.worktree = join(runs.worktrees, cfg.name, String(issue.number));
+      run.worktree = join(worktreesOf(cfg, runs), String(issue.number));
       mkdirSync(dirname(run.worktree), { recursive: true });
       git(cfg.checkout, 'worktree', 'add', '-b', branch, run.worktree, 'origin/HEAD');
     }
   } catch (e) {
     // Nothing ran, so the issue is left as it is: this is the setup's problem, not the issue's.
-    console.error(`${cfg.name} #${issue.number}: no worktree, not started: ${clip(e.stderr || e.message, 300)}`);
+    console.error(`${issueRef(cfg, issue.number)}: no worktree, not started: ${clip(e.stderr || e.message, 300)}`);
     return { ...run, outcome: 'not started' };
   }
   const { worktree } = run;
-  console.error(`${cfg.name} #${issue.number}: started (${issue.title})`);
+  console.error(`${issueRef(cfg, issue.number)}: started (${issue.title})`);
   const prompt = template.replaceAll('{{REPO}}', cfg.repo).replaceAll('{{NUMBER}}', issue.number)
     .replaceAll('{{BRANCH}}', branch).replaceAll('{{TITLE}}', issue.title);
   const r = runs.orca
-    ? await sessionInOrca(run, prompt, runs, join(dirname(runsFile(cfg.name)), 'prompts', `${issue.number}.txt`))
+    ? await sessionInOrca(run, prompt, runs, join(dirname(runsFile(cfg.name)), 'prompts', cfg.tag ?? '', `${issue.number}.txt`))
     : await claude(worktree, prompt, sessionId, runs);
   Object.assign(run, r.error ? { outcome: 'failed', detail: r.error } : { ...parseResult(r.text), cost: r.cost, turns: r.turns }, { ended: new Date().toISOString() });
   if (runs.orca) leaveInOrca(run);
   if (run.outcome === 'failed') handOver(pick, run);
   mkdirSync(dirname(runsFile(cfg.name)), { recursive: true });
   appendFileSync(runsFile(cfg.name), `${JSON.stringify(run)}\n`);
-  console.error(`${cfg.name} #${issue.number}: ${run.outcome}${run.detail ? `: ${clip(run.detail, 200)}` : ''}${run.cost ? ` ($${run.cost.toFixed(2)}, ${run.turns} turns)` : ''}`);
+  console.error(`${issueRef(cfg, issue.number)}: ${run.outcome}${run.detail ? `: ${clip(run.detail, 200)}` : ''}${run.cost ? ` ($${run.cost.toFixed(2)}, ${run.turns} turns)` : ''}`);
   return run;
 }
 
@@ -225,9 +237,11 @@ async function main() {
   const config = loadConfig();
   const now = new Date();
   const token = githubToken();
-  const repos = config.projects.filter(r => !only.length || only.includes(r.name) || only.includes(r.repo));
+  const projects = chosen(config.projects, only);
   const settings = { ...config.runs, orca: config.use.orca };
+  const me = await whoAmI(token);
   console.error(`settings (${CONFIG_FILE.replace(HOME, '~')}):\n${describe(config).map(l => `  ${l}`).join('\n')}`);
+  console.error(`  you are ${me} on GitHub: your work is the issues assigned to ${me} and the pull requests ${me} opened`);
   for (const l of staleTimers(config)) console.error(`  warning: ${l}`);
   if (settings.orca && !orcaReady()) {
     // No second way of running: what starts must be on the user's board.
@@ -237,33 +251,41 @@ async function main() {
   }
 
   const gathered = [];
-  for (const cfg of repos) {
-    const open = (await all(token, `/repos/${cfg.repo}/issues?state=open`)).filter(i => !i.pull_request);
-    if (run) {
-      try { git(cfg.checkout, 'fetch', '-q', 'origin'); } catch (e) { console.error(`${cfg.name}: git fetch failed: ${clip(e.stderr || e.message, 200)}`); }
-      prune(cfg, open, settings);
+  const nobodys = [];
+  for (const project of projects) {
+    for (const repo of reposOf(project)) {
+      const cfg = { ...repo, first: project.repos[0].short };
+      const everyOpen = (await all(token, `/repos/${cfg.repo}/issues?state=open`)).filter(i => !i.pull_request);
+      if (run) {
+        try { git(cfg.checkout, 'fetch', '-q', 'origin'); } catch (e) { console.error(`${cfg.name}: git fetch failed in ${cfg.checkout}: ${clip(e.stderr || e.message, 200)}`); }
+        // Against every open issue, not only the user's: a worktree goes when its issue is closed.
+        prune(cfg, everyOpen, settings);
+      }
+      gathered.push({ cfg, open: everyOpen.filter(i => isMine(i, me)) });
+      // Ready to start but nobody's: said, because such an issue waits for ever.
+      nobodys.push(...queue([{ cfg, open: everyOpen.filter(i => !i.assignees?.length) }]));
     }
-    gathered.push({ cfg, open });
   }
   // An issue whose worktree is still there has had its run: it is not started twice.
   const waiting = queue(gathered).filter(({ cfg, issue }) => !ranIn(cfg, issue.number, settings));
   const today = localDate(now, TZ);
   const left = {};
-  const said = repos.map(cfg => {
-    const limit = limitArg !== undefined ? Number(limitArg) : cfg.runs;
-    const done = startedOn(readRuns(cfg.name), today, TZ);
-    left[cfg.name] = limit - done;
-    return `${cfg.name} ${done} of ${limit}`;
+  const said = projects.map(p => {
+    const limit = limitArg !== undefined ? Number(limitArg) : p.runs;
+    const done = startedOn(readRuns(p.name), today, TZ);
+    left[p.name] = limit - done;
+    return `${p.name} ${done} of ${limit}`;
   });
   const picks = pick(waiting, left);
   console.error(`started today: ${said.join(', ')}; ${waiting.length} in the queue, ${picks.length} to start`);
+  if (nobodys.length) console.error(`not in the queue, because they are assigned to nobody: ${nobodys.map(({ cfg, issue }) => issueRef(cfg, issue.number)).join(', ')}`);
   if (!run) {
-    const last = repos.flatMap(cfg => readRuns(cfg.name).filter(r => now - Date.parse(r.started) < DAY).map(r => `${cfg.name} ${runLine(r).slice(2)}`));
+    const last = projects.flatMap(p => readRuns(p.name).filter(r => now - Date.parse(r.started) < DAY).map(r => `${p.name} ${runLine(r, p.repos.length > 1 ? r.repo ?? p.repos[0].short : '').slice(2)}`));
     console.log(`\nruns in the last 24 hours:${last.length ? '' : ' none'}`);
     for (const l of last) console.log(`  ${l}`);
     console.log(`\nthe queue (${picks.length} would start now):${waiting.length ? '' : ' empty'}`);
     for (const { cfg, issue } of waiting) {
-      console.log(`${picks.some(p => p.issue === issue) ? 'start' : '  -  '} ${cfg.name} #${issue.number} [${labelsOf(issue).filter(l => /^p[1-3]$/.test(l)).join('') || 'no priority'}] ${issue.title}`);
+      console.log(`${picks.some(p => p.issue === issue) ? 'start' : '  -  '} ${issueRef(cfg, issue.number)} [${labelsOf(issue).filter(l => /^p[1-3]$/.test(l)).join('') || 'no priority'}] ${issue.title}`);
     }
     return;
   }

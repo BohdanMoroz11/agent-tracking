@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runLine, runLines, shouldBrief, toMessages, toTelegram } from '../brief/brief.mjs';
+import { isMine, material, projectMaterial, runLine, runLines, shouldBrief, split, subject, toMessages, toTelegram } from '../brief/brief.mjs';
 
 const TZ = 'Europe/Kyiv';
 const at = s => new Date(`${s}T06:00:00Z`);
@@ -66,4 +66,99 @@ test('telegram: a long brief splits between lines, every message under the limit
     for (const t of ['b', 'code', 'a']) assert.equal((m.match(new RegExp(`<${t}[ >]`, 'g')) ?? []).length, (m.match(new RegExp(`</${t}>`, 'g')) ?? []).length);
   }
   assert.match(msgs.at(-1), /claude --resume s2<\/code>$/);
+});
+
+// The user's work is what is assigned to them, the same in every repo.
+const ME = 'me';
+const by = (login, assignees = []) => ({ user: { login }, assignees: assignees.map(l => ({ login: l })) });
+const anIssue = (number, who, extra = {}) => ({ number, title: `issue ${number}`, state: 'open', labels: [], body: '', created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-20T00:00:00Z', ...who, ...extra });
+const aPull = (number, who, extra = {}) => ({ head: { ref: 'b' }, merged_at: null, ...anIssue(number, who, extra) });
+const aCommit = (login, message) => ({ sha: 'abcdef1234', author: login ? { login } : null, commit: { message, author: { name: 'A Person' } } });
+
+test('the user\'s work is the issues assigned to them and the pull requests they opened', () => {
+  assert.ok(isMine(anIssue(1, by('pm-bot', [ME])), ME));
+  assert.ok(isMine(anIssue(1, by('pm-bot', ['dana', ME])), ME));
+  // Opening an issue does not make it theirs: only the assignee does.
+  assert.ok(!isMine(anIssue(1, by(ME)), ME));
+  assert.ok(!isMine(anIssue(1, by(ME, ['dana'])), ME));
+  assert.ok(isMine(aPull(2, by(ME)), ME));
+  assert.ok(isMine(aPull(2, by('dana', [ME])), ME));
+  assert.ok(!isMine(aPull(2, by('dana')), ME));
+  // The same for a pull request as GitHub lists it among the issues.
+  assert.ok(isMine({ ...anIssue(3, by(ME)), pull_request: {} }, ME));
+});
+
+test('a repo is split into the user\'s work and the rest, and an unassigned issue is nobody\'s', () => {
+  const s = split({
+    open: [anIssue(1, by(ME, [ME])), anIssue(2, by(ME)), anIssue(3, by('pm-bot')), anIssue(4, by('dana', ['dana']))],
+    closed: [anIssue(5, by(ME, [ME])), anIssue(6, by('dana', ['dana']))],
+    verify: [anIssue(7, by(ME, [ME])), anIssue(8, by('dana'))],
+    pulls: [aPull(9, by(ME)), aPull(10, by('dana'))],
+    commits: [aCommit(ME, 'mine'), aCommit('dana', 'theirs'), aCommit('dana', 'Merge pull request #9 from x'), aCommit(null, 'unlinked')],
+  }, ME);
+  const n = list => list.map(i => i.number);
+  assert.deepEqual([n(s.open), n(s.closed), n(s.verify), n(s.pulls)], [[1], [5], [7], [9]]);
+  assert.deepEqual(s.commits.map(c => c.commit.message), ['mine']);
+  // Opened by the user's agents and never assigned: a slip, named so that it gets fixed.
+  assert.deepEqual(n(s.noAssignee), [2]);
+  assert.deepEqual([n(s.others.unassigned), n(s.others.assigned), n(s.others.pulls)], [[3], [4], [10]]);
+  assert.deepEqual(s.others.commits.map(c => c.commit.message), ['theirs', 'unlinked']);
+});
+
+test('the material is the user\'s work, then what other people did; a repo of a project of several is tagged', () => {
+  const since = at('2026-12-19'), now = at('2026-12-21');
+  const facts = { due: [], verifyDue: [], quiet: [], p1NoState: [], labelProblems: [], noGate: [], noAssignee: [{ number: 2, title: 'issue 2' }] };
+  const mine = anIssue(1, by(ME, [ME]), { labels: [{ name: 'now' }], title: 'chat panel' });
+  const others = {
+    pulls: [aPull(31, by('dana'), { title: 'bulk import', merged_at: '2026-12-20T10:00:00Z' })],
+    commits: [aCommit('dana', 'Copy import times\n\nbody'), aCommit(null, 'unlinked')],
+    unassigned: [anIssue(26, by('lee'), { title: 'toolbar buttons' })],
+    assigned: [anIssue(40, by('dana', ['dana']), { title: 'export page' }), anIssue(41, by('dana', ['dana']), { updated_at: '2026-11-01T00:00:00Z' })],
+  };
+  const g = { open: [mine], closedSince: [], verify: [], comments: new Map([[1, []]]), pulls: [aPull(9, by(ME), { title: 'panel shell' })], commits: [], facts, others };
+  const text = material({ now, since, ...g });
+  assert.match(text, /assigned to nobody \([^\n]*\):\n- #2 issue 2\nOpen and assigned to the user: 1\./);
+  assert.match(text, /### #1 chat panel \[now\]/);
+  assert.match(text, /## The user's pull requests updated since the last brief\n- PR #9 panel shell \(open\): /);
+  const rest = text.slice(text.indexOf('## Besides the user\'s work'));
+  assert.match(rest, /Pull requests by others, updated since the last brief:\n- PR #31 bulk import \(merged 2026-12-20 10:00\), by dana\n/);
+  assert.match(rest, /Commits by others on the default branch since the last brief:\n- Copy import times \(dana\)\n- unlinked \(A Person\)\n/);
+  assert.match(rest, /Open issues assigned to nobody:\n- #26 toolbar buttons, by lee, opened 2026-12-01, last update 1 days ago\n/);
+  assert.match(rest, /Open issues assigned to someone else: 2; moved since the last brief: #40 export page\.$/);
+  assert.doesNotMatch(text.slice(0, text.indexOf('## Besides')), /#31|#26|#40/);
+  // A quiet repo says so in a line.
+  assert.match(material({ now, since, ...g, others: { pulls: [], commits: [], unassigned: [], assigned: [] } }), /## Besides the user's work[^\n]*\nnothing since the last brief$/);
+
+  // In a project of several repos every number carries its repo's short name.
+  const tagged = material({ now, since, tag: 'web-front', ...g, runs: [{ issue: 1, title: 'chat panel', outcome: 'closed', detail: 'done' }] });
+  assert.match(tagged, /- web-front#2 issue 2\n/);
+  assert.match(tagged, /### web-front#1 chat panel/);
+  assert.match(tagged, /- PR web-front#9 panel shell/);
+  assert.match(tagged, /- web-front#1 chat panel: closed the issue: done\./);
+  assert.match(tagged, /- PR web-front#31 bulk import/);
+  assert.doesNotMatch(tagged, /(^|[\s(])#\d/m);
+  const whole = projectMaterial([{ short: 'api', repo: 'acme/api', checkout: '/x/api', text: 'A' }, { short: 'web-front', repo: 'acme/web-front', checkout: '/x/front', text: 'B' }]);
+  assert.equal(whole, '# Repo api (acme/api), checked out at /x/api\n\nA\n\n# Repo web-front (acme/web-front), checked out at /x/front\n\nB');
+  assert.equal(projectMaterial([{ text: 'A' }]), 'A');
+});
+
+test('the prompt names one repo, or the project and how to work across its repos', () => {
+  const one = { title: 'api', repo: 'acme/api', repos: [{ repo: 'acme/api', short: 'api', checkout: '/x/api' }] };
+  assert.deepEqual(subject(one), { what: 'the acme/api repo', several: '' });
+  const two = { title: 'Acme Assistant', repo: 'acme/api', repos: [...one.repos, { repo: 'acme/web-front', short: 'web-front', checkout: '/x/front' }] };
+  const s = subject(two);
+  assert.equal(s.what, 'the Acme Assistant project, which is spread over the repos acme/api and acme/web-front');
+  assert.match(s.several, /`web-front#12`, `PR api#3`/);
+  assert.match(s.several, /You are in the checkout of acme\/api; acme\/web-front is at `\/x\/front`\./);
+});
+
+test('telegram: in a project of several repos an issue links to the repo it names', () => {
+  const repos = [{ repo: 'acme/api', short: 'api' }, { repo: 'acme/web-front', short: 'web-front' }];
+  const html = toTelegram([{ repo: 'acme/api', repos, name: 'assistant', title: 'Acme Assistant', checkout: '/x/api', orcaTab: 'Brief 2026-12-22', text: 'PR web-front#12 waits; (api#3) and #4; order `web-front#9`; step-up#2' }]);
+  assert.match(html, /PR <a href="https:\/\/github.com\/acme\/web-front\/issues\/12">web-front#12<\/a> waits/);
+  assert.match(html, /\(<a href="https:\/\/github.com\/acme\/api\/issues\/3">api#3<\/a>\) and <a href="https:\/\/github.com\/acme\/api\/issues\/4">#4<\/a>;/);
+  // Not inside code, and not a word that is no repo of the project.
+  assert.match(html, /<code>web-front#9<\/code>; step-up#2\n/);
+  // The tab is in the workspace of the first repo.
+  assert.match(html, /Go on in Orca: api › Brief 2026-12-22$/);
 });
