@@ -4,6 +4,8 @@
 
 Work is tracked as GitHub issues in this repo. Keep them right without being asked: the user should never have to remind you. The issues feed a Jira mirror the team reads and a morning brief the user reads, so a wrong label or a stale issue shows up in both.
 
+**Whose issues.** The user's work is the issues assigned to them. The morning brief, the standup digest and the scheduled runs read those and nothing else, so an issue of theirs with no assignee is lost to all three. Assign every issue you open to the user (`gh issue create --assignee @me`: your session runs under their GitHub account), and assign one that has nobody when you start on it or the user points you to it. An issue assigned to someone else is theirs: leave its labels, its state and its body alone. Everything below is about the user's issues.
+
 **Labels.** Every open issue has:
 
 - **one type:** `bug`, `feature`, `refactor`, `ops` (config, accounts, customer requests, infrastructure) or `investigation` (find out why; it ends in a finding or a new issue);
@@ -16,7 +18,7 @@ Work is tracked as GitHub issues in this repo. Keep them right without being ask
 
 A `p1` always has a state.
 
-**Gate.** Some issues can be done without the user, and those are started for them: on workday nights a scheduled run picks up `gate:auto` issues and opens a pull request for each, with nobody watching. The gate says which issues those are. It describes the issue's next step, and it is separate from the priority, from the size of the work and from how sensitive the code is.
+**Gate.** Some issues can be done without the user, and those are started for them: on workday nights a scheduled run picks up the user's `gate:auto` issues and opens a pull request for each, with nobody watching. The gate says which issues those are. It describes the issue's next step, and it is separate from the priority, from the size of the work and from how sensitive the code is.
 
 - `gate:auto`: what to do is clear from the issue, and an agent can take it from here to a pull request or a finding with no decision from the user. A confirmed bug with a clear fix is `gate:auto` wherever it sits, auth and money included, because the user reviews every pull request. A small choice the user would accept either way is the agent's to make and to list in the pull request. Finding out why (an `investigation`, or a bug whose cause is not known yet) is `gate:auto` when it only reads.
 - `gate:manual`: the user starts it. A decision is left that changes what gets built, it needs a design, it means changing production directly and not through a pull request, the work is the user's own or another team's, or the issue is too vague or out of date to work from.
@@ -47,6 +49,8 @@ Before opening one, search the open and closed issues (`gh issue list --search`)
 
 It is ready for review only when it can be merged as it is: it merges into the default branch without conflicts, and its checks have run and passed. Merge the default branch into yours first if it moved, then wait for the checks and fix what fails. On GitHub the checks do not start while the pull request conflicts, so "no checks reported" means look for a conflict, not that it passed. A pull request that is not there yet is a draft, and its first line says what it waits for.
 
+**A project in several repos.** When **Work tracking in this repo** below names other repos of the same project, the work is one project and its issues are one list, spread over those repos. An issue lives in one repo: the one that section names as the default, unless the work is clearly in another repo's code. One piece of work is one issue, even when it changes several repos. A pull request in a different repo from its issue names the issue in full, `Fixes owner/repo#N: …` or `Refs owner/repo#N: …`; in the issue's own repo it is `#N` as always. Before opening an issue, search every repo of the project (`gh issue list -R owner/repo --search`), and read all of them when the user asks what is going on.
+
 **Bigger work** stays one issue, with its steps as a checklist in the body, even across several PRs and sessions. Split it into GitHub sub-issues under a parent only when the user asks for that structure (you may suggest it). A parent says when it is done and closes when its sub-issues are closed. To link one: `gh api repos/{owner}/{repo}/issues/<parent>/sub_issues -F sub_issue_id=$(gh api repos/{owner}/{repo}/issues/<child> --jq .id)`.
 
 **A fix that needs time or data to prove** (a week of traffic, a few nightly runs) still closes when it ships. Label the closed issue `verify` and start its body with `**Verify:** <what to measure and the expected result> · **On:** <date, counted from the deploy>`. On that date the morning brief measures it, and so can any session that touches it: if it held, remove `verify` and comment the numbers; if not, reopen the issue with the numbers. A check that should hold forever belongs in the monitoring, not in an issue.
@@ -57,7 +61,7 @@ It is ready for review only when it can be merged as it is: it merges into the d
 
 **No status in the repo.** No to-do lists, backlogs, status tables or "next steps" in docs or anywhere else in the repo: that is what issues are for. Docs describe how things are and why; a design doc links its issue instead of tracking its own progress.
 
-**Overview.** When the user asks what is going on, read the issues (`gh issue list --label now`, `--label blocked`) rather than any doc.
+**Overview.** When the user asks what is going on, read the issues (`gh issue list --assignee @me --label now`, `--label blocked`) rather than any doc.
 
 **Jira mirrors GitHub** one way (`.github/workflows/tracking-jira-sync.yml`). Work only in GitHub; edits made in Jira are overwritten.
 

@@ -91,6 +91,24 @@ test('a run gets its own worktree and branch, the prompt, and a record the brief
   assert.ok(!existsSync(join(tmp, 'gh.log')));
 });
 
+test('in a project of several repos a run is recorded with its repo, and works under that repo\'s name', async () => {
+  process.env.FAKE_REPLY = 'Done.\\nRESULT: PR https://github.com/o/front/pull/3';
+  // Two repos of one project can both have an issue 7: each run has its own folder.
+  const project = { name: 'assistant', first: 'api' };
+  const made = [];
+  for (const tag of ['api', 'front']) {
+    const clone = join(tmp, `checkout-${tag}`);
+    git(tmp, 'clone', '-q', origin, clone);
+    const run = await runOne({ cfg: { ...project, repo: `o/${tag}`, tag, checkout: clone }, issue: { number: 7, title: 'chat' } }, template, settings);
+    const worktree = join(tmp, 'worktrees', 'assistant', tag, '7');
+    assert.deepEqual([run.outcome, run.repo, run.worktree], ['pr', tag, worktree]);
+    assert.equal(readFileSync(join(worktree, 'prompt.txt'), 'utf8'), `Issue #7 of o/${tag} on auto/7: chat`);
+    made.push(worktree);
+  }
+  assert.notEqual(made[0], made[1]);
+  assert.deepEqual(readRuns('assistant').map(r => [r.repo, r.issue]), [['api', 7], ['front', 7]]);
+});
+
 test('a failed run hands the issue to the user: gate:manual, and a comment with the resume command', async () => {
   process.env.FAKE_REPLY = '';
   const run = await runOne({ cfg, issue: { number: 8, title: 'other' } }, template, settings);

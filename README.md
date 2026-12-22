@@ -3,11 +3,13 @@
 Work tracking for repos where AI agents do most of the work and one person maintains them.
 
 - **GitHub issues are the only tracker.** Every kind of work, not just bugs, with a small label set: a type, a priority (`p1`–`p3`), a gate (`gate:auto` or `gate:manual`: whether the issue starts on its own or the maintainer starts it), and at most one state (`now`, `blocked`). An issue that waits on someone starts with `**Waiting on:** … · **Recheck:** YYYY-MM-DD`.
+- **Your work is what is assigned to you.** In every repo the maintainer's work is the issues assigned to them and the pull requests they opened, so the same rules hold in a repo of their own and in one they share with other people. Agents assign every issue they open.
 - **Agents keep it up,** following rules installed into each repo's `AGENTS.md`, which works with any agent. They open an issue for what they can't finish or find along the way, and get the issues they start closed: they take the next step themselves, or say what it needs and from whom. Closing clears an issue's state on its own.
-- **Unattended runs** on workday nights, from a timer on the devbox. Each `gate:auto` issue, up to a daily limit per project, gets a worktree and a Claude session that takes it to a pull request (in [Orca](https://github.com/stablyai/orca), when the maintainer works there, so the runs sit on the same board as their own sessions). Nothing is merged or deployed without the maintainer.
+- **Unattended runs** on workday nights, from a timer on the devbox. Each of the maintainer's `gate:auto` issues, up to a daily limit per project, gets a worktree and a Claude session that takes it to a pull request (in [Orca](https://github.com/stablyai/orca), when the maintainer works there, so the runs sit on the same board as their own sessions). Nothing is merged or deployed without the maintainer.
 - **Jira mirrors GitHub one way,** so the team can see the work. One Jira project per repo.
-- **A morning brief** on Telegram, 08:00 Kyiv on workdays (the times are the settings file's), from the same devbox. A Claude session per active repo runs the checks that came due (verifies, rechecks) against production, then writes a few lines on what matters today: what waits on you, what ran overnight, the check results, what has looked off for a while. Each session stays open to carry on with: as a tab in Orca, or through the `claude --resume` command its section ends with. Quiet repos are skipped.
-- **A standup digest** on Telegram, 15:30 Kyiv on workdays, before the maintainer's standup: a few bullets per project on what got done since the last one and what is `now`, written by one Claude session for all projects from the issues and pull requests.
+- **A morning brief** on Telegram, 08:00 Kyiv on workdays (the times are the settings file's), from the same devbox. A Claude session per active project runs the checks that came due (verifies, rechecks) against production, then writes a few lines on what matters today: what waits on you, what ran overnight, the check results, what has looked off for a while, and at the end two or three lines on what other people did in the same repo. Each session stays open to carry on with: as a tab in Orca, or through the `claude --resume` command its section ends with. Quiet projects are skipped.
+- **A standup digest** on Telegram, 15:30 Kyiv on workdays, before the maintainer's standup: a few bullets per project on what the maintainer got done since the last one and what is `now`, written by one Claude session for all projects from the issues and pull requests.
+- **A project can be several repos.** A product whose frontend and backend are separate repos is one project: one section in the brief and the digest, one daily limit for the runs. Its issues stay in the repo where the work is, and a pull request in another repo names the issue in full (`Fixes owner/repo#12`).
 - **Docs hold no status.** Nothing depends on anyone remembering to update a file.
 
 How the pieces fit, and what to check when something breaks: [HOW-IT-WORKS.md](HOW-IT-WORKS.md). Adding a project: [RUNBOOK.md](RUNBOOK.md).
@@ -35,7 +37,7 @@ The rest are issues that sit: found by an agent along the way, filed by an audit
 - **Every open issue is `now` or has a gate.** One that is worked from the moment it is opened needs no gate. One with neither is started by nobody, so the brief lists it until it has one.
 - **It moves.** An investigation is usually `gate:auto`, and what it finds may not be: a run that hits a real decision stops, writes down what it found and what it needs, and sets `gate:manual`. A session that answered the open question sets `gate:auto`. While an issue is `now` its gate is left alone, and whoever lets go of it sets the gate for what is left.
 
-**The unattended runs** are the in gate skipped. At 02:00 Kyiv on workdays (or the settings file's `runs-at`) a timer takes the `gate:auto` issues that are not `now` or `blocked`, project by project in the order the maintainer gave them, then by priority and age, up to a daily limit for each project, and gives each a fresh worktree and a Claude session. The model, the limits, the start time and the order of the projects are in one settings file, `~/.config/agent-tracking/config`. The session checks the issue against today's code first, then works it up to a pull request. It never merges, never deploys, and treats production as read only. The morning brief lists what ran, with the model, cost and time of each run: the pull requests waiting for a merge, and the runs that stopped, each with the command that resumes its session.
+**The unattended runs** are the in gate skipped. At 02:00 Kyiv on workdays (or the settings file's `runs-at`) a timer takes the maintainer's `gate:auto` issues that are not `now` or `blocked`, project by project in the order the maintainer gave them, then by priority and age, up to a daily limit for each project, and gives each a fresh worktree and a Claude session. The model, the limits, the start time and the order of the projects are in one settings file, `~/.config/agent-tracking/config`. The session checks the issue against today's code first, then works it up to a pull request. It never merges, never deploys, and treats production as read only. The morning brief lists what ran, with the model, cost and time of each run: the pull requests waiting for a merge, and the runs that stopped, each with the command that resumes its session.
 
 ### Not built yet
 
@@ -46,16 +48,17 @@ The rest are issues that sit: found by an agent along the way, filed by an audit
 | Path | What |
 | --- | --- |
 | `jira-sync/` | Composite action: the Jira mirror (`event`, `backfill`, `discover`) |
-| `brief/` | The morning brief: gathers each repo's material, runs a Claude session on it, sends one Telegram message (`prompt.md` is what the session is told) |
+| `brief/` | The morning brief: gathers each project's material, runs a Claude session on it, sends one Telegram message (`prompt.md` is what the session is told) |
 | `standup/` | The standup digest: gathers what every project did since the last one and what is `now`, has one Claude session write it as bullets, sends one Telegram message (`prompt.md` is what the session is told) |
 | `dispatch/` | The unattended runs: picks the `gate:auto` issues, gives each a worktree and a session (`prompt.md` is what the session is told) |
 | `digest/` | The label-and-date summary the brief uses for its facts and as its fallback; `--print` locally for a quick overview |
 | `scheduler/` | The devbox timers, all on workdays at the settings file's times: the unattended runs, the brief and the standup digest (`install.sh`), and `config.example`, the settings file they read |
-| `config.mjs` | Reads the settings file: the times, the models, the limits of the runs, the projects in priority order |
+| `config.mjs` | Reads the settings file: the times, the models, the limits of the runs, the projects in priority order, each one repo or several |
 | `orca.mjs` | Orca from the command line: a workspace for each run, and finished sessions left as tabs |
 | `templates/workflows/` | The workflows `install.mjs` copies into a project: Jira sync, cleanup on close, and a non-blocking PR issue-link check |
 | `templates/agents-block.md` | The shared rules, kept between markers in each project's `AGENTS.md` |
-| `templates/agents-project.md` | Stub for the project's own section: Jira key, priority wording, extra labels |
+| `templates/agents-project.md` | Stub for the project's own section: Jira key, priority wording, extra labels, the project's other repos |
+| `templates/agents-shared.md`, `templates/agents-pointer.md` | For a repo shared with other people (`install.mjs --rules-file`): the start of the rules' own file, and the section at the start of `AGENTS.md` that points to it |
 | `templates/migration-prompt.md` | Prompt for moving a repo's doc-based tracking into issues |
 | `templates/gate-prompt.md` | Prompt for setting a gate on every open issue, when gates are turned on in a project |
 | `install.mjs`, `labels.sh`, `labels.tsv` | Install or update a project; create its labels |

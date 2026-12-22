@@ -13,14 +13,14 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
       issue event │                                       │ read, check, comment
                   ▼                                       │
    tracking-jira-sync.yml, tracking-on-close.yml     morning brief ◄── devbox timer, 08:00 Kyiv, workdays
-   (GitHub Actions)                                  (devbox: a Claude session per active repo)
+   (GitHub Actions)                                  (devbox: a Claude session per active project)
                   │                                       │
                   ▼                                       ▼
-         Jira (one project per repo,             Telegram (one message, all repos,
+         Jira (one project per repo,             Telegram (one message, all projects,
          read-only for the team)                 each with a session id to resume)
 
    unattended runs ◄── devbox timer, 02:00 Kyiv, workdays
-   (devbox: a worktree and a Claude session per `gate:auto` issue; each ends in a
+   (devbox: a worktree and a Claude session per `gate:auto` issue of the user's; each ends in a
    pull request or a stop, and the morning brief reports them)
 
    standup digest ◄── devbox timer, 15:30 Kyiv, workdays
@@ -32,7 +32,7 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
 
 | Piece | Lives in | Started by | Needs |
 | --- | --- | --- | --- |
-| Rules for agents | each repo's `AGENTS.md`, between the `agent-tracking` markers, plus its own "Work tracking in this repo" section | read by every agent at session start | nothing |
+| Rules for agents | each repo's `AGENTS.md`, between the `agent-tracking` markers, plus its own "Work tracking in this repo" section. In a repo shared with other people, a file of their own that the start of `AGENTS.md` points to ([below](#a-repo-shared-with-other-people)) | read by every agent at session start | nothing |
 | Jira mirror | `jira-sync/` here; `.github/workflows/tracking-jira-sync.yml` in each repo | every issue event (opened, edited, labeled, closed…), or by hand for `discover` / `backfill` | secrets `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`; variable `JIRA_PROJECT_KEY` (unset = off) |
 | Cleanup on close | `.github/workflows/tracking-on-close.yml` in each repo | an issue closing | nothing |
 | Morning brief | `brief/` here, run on the devbox | the devbox timer, 08:00 Kyiv, Monday to Friday | `claude` logged in; the settings file `~/.config/agent-tracking/config`; `~/.config/agent-tracking/telegram.env`; a checkout of each repo |
@@ -43,20 +43,53 @@ Every moving part of the tracking setup, where it runs, what starts it, and what
 
 The Jira sync runs from the moving `v1` tag of this repo, so a fix to it reaches every project once the tag moves. The brief and the unattended runs run from this checkout on the devbox, so a change to them lands with `git pull`. Templates (workflows, the AGENTS.md block) are copied into each repo by `install.mjs` and need a re-install and a PR per repo.
 
+## Whose work
+
+In every repo the user's work is **the issues assigned to them and the pull requests they opened**. The brief, the standup digest and the unattended runs read that and nothing else, which is what lets the same setup run in a repo the user owns alone and in one they share with a team.
+
+- **Who the user is** is the account of the GitHub token the scripts run with (`GET /user`), the same one the agents open issues with. Nothing names it in the settings file; `node dispatch/dispatch.mjs` prints it with the settings.
+- **Agents assign every issue they open** (`gh issue create --assignee @me`), and one that has nobody when they start on it. That is a rule of the block in `AGENTS.md`.
+- **An issue with no assignee is nobody's.** One the user or their agents opened is a slip: the brief lists it among its facts until it is assigned, and no unattended run takes it (the queue printout names the ones that would otherwise start). One somebody else opened goes into the brief's last lines.
+- **Besides yours.** The brief ends with two or three lines on what other people did in the repo since the last one: what they merged, opened or are in the middle of, and issues that nobody has. The standup digest leaves it out: it is what the user says about their own work.
+
+Moving a repo that was tracked before this rule: assign its open issues, its closed issues that still carry `verify` and the ones closed in the last days, before pulling this version of the kit on the devbox ([RUNBOOK](RUNBOOK.md#assigning-the-work-in-a-project-that-is-already-installed)). Until then the brief finds none of them to be the user's and says so in one line.
+
+## A project of several repos
+
+A project is usually one repo. One whose parts are separate repos (a frontend in one, its service in another) is written in the settings file as a `project` line with its repos indented below it, and is then one project everywhere:
+
+- **Issues stay where the work is.** There is no home repo. Each repo's own "Work tracking in this repo" section names the others and says which one an issue goes to when the work is not clearly in one repo's code. A pull request in a different repo from its issue names it in full, `Fixes owner/repo#12` or `Refs owner/repo#12`, and GitHub closes the issue across repos on the merge.
+- **One section in the brief**, written by one session that starts in the first repo's checkout and can read the others (`claude --add-dir`). The material has a part for each repo, and an issue is written with its repo's short name, `web-front#12`, which the Telegram message links to the right repo.
+- **One line in the standup digest**, with the same `web-front#12` form.
+- **One daily limit for the unattended runs** and one place in the order. Each run works in the repo its issue is in, and is recorded with that repo. With `orca off` its worktree is `<runs-worktrees>/<project>/<repo>/<issue>`.
+- **State is kept under the project's name** (`~/.local/state/agent-tracking/brief/<project>/`, `…/dispatch/<project>/`). A project of one repo is named after its repo, so nothing moves for it.
+
+The settings file holds nothing else about a repo. How each is checked, released and deployed, and who else works in it, is written in that repo's own `AGENTS.md`, where the agents working in it read it.
+
+## A repo shared with other people
+
+`AGENTS.md` in such a repo belongs to everyone who works there, and the tracking rules are for the user's work only. `node install.mjs <repo> --rules-file AGENTS.tracking.md` therefore:
+
+- writes the rules, with the repo's own "Work tracking in this repo" section, into `AGENTS.tracking.md`, under a short part on what a shared repo means (leave other people's issues, pull requests, branches and labels as they are);
+- adds one section at the **start** of `AGENTS.md`, before its first section, that says whose work the rules are for and points to the file. It is written once and never rewritten, so it can be reworded or put into the language of the file. A later `install.mjs <repo>` finds the rules file through it;
+- installs only the cleanup-on-close workflow. The pull request link check would warn on everybody's pull requests and the Jira mirror would copy everybody's issues, so both are left out. The cleanup acts only on the kit's own state labels and Waiting line.
+
+`labels.sh` adds the kit's labels and deletes none.
+
 ## The morning brief
 
 The timer runs `brief/brief.mjs --send` on workdays, so Monday's brief covers the weekend. For each project in the settings file (`~/.config/agent-tracking/config`, see [The settings file](#the-settings-file)):
 
-1. **Is there anything to say?** It takes part when something happened since its last brief (issues, PRs, commits), when a recheck or verify date came due since then, or on Monday when anything is overdue. A quiet repo costs nothing and sends nothing, so a side project that sat for a week stays silent until a date comes due.
-2. **Material.** A script gathers the issues that moved, are due or are in progress with their comments, one line for every other open issue, the PRs and commits since the last brief, the unattended runs that ended since then, the facts from labels and dates (so nothing due is skipped), and the last three briefs (so it does not repeat itself).
-3. **A Claude session** in the repo's checkout (`claude -p`, auto mode, the user's own settings, the model the settings file names) runs the due checks first: it measures each due `verify` and removes the label or reopens the issue, looks into each due recheck and comments what it found. Then it writes the brief, a few short lines from an observer: what changed that matters, what waits on the user, what ran on its own overnight, the check results, and anything that has looked off long enough to be worth a look. It asks no questions and offers no work. It never edits the checkout. The prompt is `brief/prompt.md`.
-4. **One Telegram message**, every repo's section in it (split between lines into more messages when it is over Telegram's limit), each ending with where to carry on with its session, which still has everything it read: with `orca on`, a tab named `Brief <date>` in the project's main workspace in Orca (it replaces the day before's); otherwise `cd <checkout> && claude --resume <id>`. A brief that is only printed leaves no tab, and when Orca cannot take the tab the command is there instead: the brief goes out either way.
+1. **Is there anything to say?** It takes part when something happened since its last brief (issues, PRs, commits), when a recheck or verify date came due since then, or on Monday when anything is overdue. A quiet project costs nothing and sends nothing, so a side project that sat for a week stays silent until a date comes due. Other people's work counts as something happening: the brief then says in its last lines what they did.
+2. **Material.** A script gathers the user's work ([Whose work](#whose-work)): their issues that moved, are due or are in progress with their comments, one line for every other open issue of theirs, their PRs and commits since the last brief, the unattended runs that ended since then, the facts from labels and dates (so nothing due is skipped), and the last three briefs (so it does not repeat itself). After that, in a part of its own, what other people did: their pull requests and commits since the last brief, the open issues nobody is assigned to, and how many are assigned to someone else. A project of several repos gets all of this for each repo.
+3. **A Claude session** in the checkout of the project's first repo (`claude -p`, auto mode, the user's own settings, the model the settings file names) runs the due checks first: it measures each due `verify` and removes the label or reopens the issue, looks into each due recheck and comments what it found. Then it writes the brief, a few short lines from an observer: what changed that matters, what waits on the user, what ran on its own overnight, the check results, anything that has looked off long enough to be worth a look, and last, under "Besides yours", two or three lines on what other people did. It asks no questions and offers no work. It never edits the checkout. The prompt is `brief/prompt.md`.
+4. **One Telegram message**, every project's section in it (split between lines into more messages when it is over Telegram's limit), each ending with where to carry on with its session, which still has everything it read: with `orca on`, a tab named `Brief <date>` in the project's main workspace in Orca (it replaces the day before's); otherwise `cd <checkout> && claude --resume <id>`. A brief that is only printed leaves no tab, and when Orca cannot take the tab the command is there instead: the brief goes out either way.
 
-State, saved only once Telegram took the brief, so a brief does not repeat the last ones: `~/.local/state/agent-tracking/brief/<repo>/` holds `last-run` and `briefs/<date>.txt`. Deleting a repo's `last-run` makes its next brief cover the last 24 hours.
+State, saved only once Telegram took the brief, so a brief does not repeat the last ones: `~/.local/state/agent-tracking/brief/<project>/` holds `last-run` and `briefs/<date>.txt`. Deleting a project's `last-run` makes its next brief cover the last 24 hours.
 
-**If the agent fails** for a repo, its section carries the plain facts (what is due, what is quiet) and the error, so the brief is never silent. If the whole run fails, `OnFailure=` sends a Telegram alert with the log lines (`scheduler/notify-failure.sh`).
+**If the agent fails** for a project, its section carries the plain facts (what is due, what is quiet) and the error, so the brief is never silent. If the whole run fails, `OnFailure=` sends a Telegram alert with the log lines (`scheduler/notify-failure.sh`).
 
-**Cost.** One session per active repo. In the first runs, about $0.20 for a repo on a light day and $1–2 for one with a dozen checks against production.
+**Cost.** One session per active project. In the first runs, about $0.20 for a repo on a light day and $1–2 for one with a dozen checks against production.
 
 **Why the devbox, not GitHub Actions.** The digest first ran on GitHub's cron, which started runs six hours late and then skipped them. A session that reads production and that the user can resume has to run where the user's agent setup lives anyway. The devbox is the dependency: if it is off at 08:00, the brief comes when it is back (`Persistent=true`).
 
@@ -67,7 +100,7 @@ systemctl --user start agent-tracking-brief.service
 journalctl --user -u agent-tracking-brief.service -n 20 -o cat
 ```
 
-To see a brief without sending it: `node brief/brief.mjs [--repo name] [--force]`. That still runs the checks, which comment on issues. `--dry` only writes each repo's prompt to its state directory.
+To see a brief without sending it: `node brief/brief.mjs [--repo name] [--force]` (the name of a project, or of one of its repos). That still runs the checks, which comment on issues. `--dry` only writes each project's prompt to its state directory.
 
 ## The settings file
 
@@ -86,15 +119,16 @@ Everything the brief and the unattended runs decide with is in `~/.config/agent-
 | `runs-hours 2` | a run is stopped after this many hours |
 | `runs-permission-mode auto` | the Claude Code permission mode of a run |
 | `runs-worktrees ~/…` | where the runs' worktrees go when `orca` is `off` |
-| `owner/name 2 [checkout] [title]` | a project and its runs a day (0: none; the brief still covers it). **The order of these lines is the projects' priority.** Checkout defaults to `~/projects/<name>` |
+| `owner/name 2 [checkout] [title]` | a project of one repo and its runs a day (0: none; the brief still covers it). **The order of these lines is the projects' priority.** Checkout defaults to `~/projects/<name>` |
+| `project name 2 [title]`, then `  owner/name [checkout]` on indented lines | a [project of several repos](#a-project-of-several-repos): its name, its runs a day, and a line for each repo, the one its sessions start in first |
 
-The file is read at each start, so an edit applies from the next one. The times are the exception: systemd reads a timer's time when it is installed, so `scheduler/install.sh` writes the three times into the timers, and a changed time applies once it has run again. A file with a missing setting, a misspelt one or a project without its number is not used at all: the brief or the runs fail and say which line, and the failure alert goes out. To check an edit:
+The file is read at each start, so an edit applies from the next one. The times are the exception: systemd reads a timer's time when it is installed, so `scheduler/install.sh` writes the three times into the timers, and a changed time applies once it has run again. A file with a missing setting, a misspelt one, a project without its number or without a repo, or a repo listed twice is not used at all: the brief or the runs fail and say which line, and the failure alert goes out. To check an edit:
 
 ```bash
 node ~/projects/agent-tracking/dispatch/dispatch.mjs
 ```
 
-It prints the settings in use, the runs of the last 24 hours with their model, cost and time, how many each project started today, and the queue with what would start now. It runs nothing. When an installed timer's time is not the one in the file, it says so: run `scheduler/install.sh`.
+It prints the settings in use, the GitHub account whose work it takes, the runs of the last 24 hours with their model, cost and time, how many each project started today, and the queue with what would start now, and the `gate:auto` issues that are left out because nobody is assigned to them. It runs nothing. When an installed timer's time is not the one in the file, it says so: run `scheduler/install.sh`.
 
 ## Orca
 
@@ -113,7 +147,7 @@ What it needs: Orca's command line on the devbox, and Orca's server running ther
 
 The timer runs `standup/standup.mjs --send` on workdays at `standup-at` (15:30 to begin with), before the maintainer's standup. It is a reminder of what to say, much shorter than the brief:
 
-1. **Material.** For every project in the settings file, from GitHub at the time of the digest: the issues closed since the last digest and how (done, not planned, duplicate), the pull requests merged, open or closed, the issues opened since then that are still open, the commits on the default branch, and every issue labelled `now`, with the last comment of the closed and `now` issues (where they stand; the Jira mirror's notice is skipped). A night run's pull request is only marked in those lists ("opened by a night run"), never taken from the run's own record: that record says how the run ended hours earlier, and on 2026-12-18 it made the digest call five merged pull requests waiting. The night runs that ended without a pull request come with their issue's state now. Monday's covers everything since Friday's.
+1. **Material.** For every project in the settings file, from GitHub at the time of the digest, the user's work only ([Whose work](#whose-work)): the issues closed since the last digest and how (done, not planned, duplicate), the pull requests merged, open or closed, the issues opened since then that are still open, the commits on the default branch, and every issue labelled `now`, with the last comment of the closed and `now` issues (where they stand; the Jira mirror's notice is skipped). A night run's pull request is only marked in those lists ("opened by a night run"), never taken from the run's own record: that record says how the run ended hours earlier, and on 2026-12-18 it made the digest call five merged pull requests waiting. The night runs that ended without a pull request come with their issue's state now. New issues that nobody is assigned to are listed apart: other people's as not the user's work yet, and the ones the user's own agents left unassigned as theirs. A project of several repos has a part for each repo. Monday's covers everything since Friday's.
 2. **One Claude session** for all projects (`claude -p`, the model of `standup-model`, no tools: it only writes from the material) turns it into a few bullets per project: done, moved, then `Now:`. A project with nothing is left out. The prompt is `standup/prompt.md`. It runs in this kit's checkout, so that with `orca on` it is left as a tab named `Standup <date>` in the kit's workspace in Orca (in place of the last one); otherwise the message ends with its `claude --resume` command.
 3. **One Telegram message.** If the session fails, the plain list goes out instead (closed, merged, open PRs, `now`) with the error, so the digest is never silent. If the whole run fails, the failure alert goes out.
 
@@ -125,15 +159,15 @@ To see it without sending it: `node standup/standup.mjs` (it runs the session, a
 
 The timer runs `dispatch/dispatch.mjs --run` at `runs-at` (02:00 Kyiv to begin with) on workdays, early enough to be over before the brief.
 
-1. **The queue.** From every project in the settings file: the open issues labelled `gate:auto` that are not `now` or `blocked`. The projects go in the order of the file, so the first project's runs start first and the last one loses when usage runs out; within a project, by priority and then oldest first. An issue that already had a run is not started again.
+1. **The queue.** From every repo of every project in the settings file: the open issues assigned to the user and labelled `gate:auto` that are not `now` or `blocked`. The projects go in the order of the file, so the first project's runs start first and the last one loses when usage runs out; within a project, by priority and then oldest first. An issue that already had a run is not started again.
 2. **The limit.** Each project's line in the settings file says how many runs it may start in a day; 0 is none. A run counts on the day it started.
-3. **A run.** Each issue gets a worktree cut from the default branch: with `orca on` an Orca workspace named `auto-<issue>` ([Orca](#orca)), otherwise `~/.local/share/agent-tracking/worktrees/<repo>/<issue>` on a branch `auto/<issue>`. A Claude session runs in it (`claude -p`, the user's own settings). The model, the permission mode, how many run at once and for how long are the settings file's (to begin with: `opus`, auto mode, three at a time, two hours at most). The session is told what `dispatch/prompt.md` says: check the issue against today's code first; do the work up to a pull request; never merge, never deploy, change nothing in production; and stop when the issue turns out to need the user. It keeps the tracker as any session does: it opens issues for what it finds, with a gate when it knows the work, and comments on, relabels and closes others.
+3. **A run.** Each issue gets a worktree cut from the default branch: with `orca on` an Orca workspace named `auto-<issue>` ([Orca](#orca)), otherwise `~/.local/share/agent-tracking/worktrees/<project>/<issue>` on a branch `auto/<issue>` (`<project>/<repo>/<issue>` in a project of several repos). A Claude session runs in it (`claude -p`, the user's own settings). The model, the permission mode, how many run at once and for how long are the settings file's (to begin with: `opus`, auto mode, three at a time, two hours at most). The session is told what `dispatch/prompt.md` says: check the issue against today's code first; do the work up to a pull request; never merge, never deploy, change nothing in production; and stop when the issue turns out to need the user. It keeps the tracker as any session does: it opens issues for what it finds, with a gate when it knows the work, and comments on, relabels and closes others.
 4. **How a run ends.**
    - **A pull request** with `Fixes #N`, waiting for the user. The issue stays `now` until the merge closes it.
    - **A stop:** the issue needs the user after all. The session comments what it found and what it needs, and sets `gate:manual`.
    - **A close:** the issue was already fixed or no longer applies, with the evidence in a comment.
    - **A failure** (a timeout, `claude` logged out, a usage limit): the script sets the issue to `gate:manual` with a comment, starts nothing more that night, and the service fails, which sends a Telegram alert.
-5. **The report.** Each run is recorded in `~/.local/state/agent-tracking/dispatch/<repo>/runs.jsonl`, and the morning brief lists the ones that ended since the last brief. A stopped or failed run comes with where to go on with it: its workspace in Orca, or `cd <worktree> && claude --resume <id>`.
+5. **The report.** Each run is recorded in `~/.local/state/agent-tracking/dispatch/<project>/runs.jsonl`, and the morning brief lists the ones that ended since the last brief. A stopped or failed run comes with where to go on with it: its workspace in Orca, or `cd <worktree> && claude --resume <id>`.
 
 Worktrees are removed once their issue is closed. Until then the worktree is also what marks the issue as already run.
 
@@ -149,7 +183,8 @@ Worktrees are removed once their issue is closed. Until then the worktree is als
    - **`command not found` or `spawnSync claude ENOENT`:** something is not on the unit's `PATH`. Re-run `scheduler/install.sh` after node or claude moved.
    - **`claude failed`:** run the same thing by hand in the repo's checkout (`node brief/brief.mjs --repo name --force`); a logged-out claude or an exhausted plan shows there.
    - **`Telegram sendMessage → 403`:** `TELEGRAM_CHAT_ID` is wrong. The bot's own id, which is the number before the `:` in its token, is not a chat id.
-   - **Nothing for one repo:** it was quiet (the journal says `skipped`), or it isn't in the settings file.
+   - **Nothing for one project:** it was quiet (the journal says `skipped`), or it isn't in the settings file.
+   - **A brief that says nothing is yours, or runs that never start:** the issues are assigned to nobody ([Whose work](#whose-work)). `node dispatch/dispatch.mjs` prints the account it takes work for and the issues it leaves out.
 
 ## When Jira looks wrong
 
@@ -161,6 +196,7 @@ Worktrees are removed once their issue is closed. Until then the worktree is als
 ## Rules worth knowing
 
 - **GitHub is the source of truth.** The team reads Jira; nobody edits it.
+- **Whose an issue is, is its assignee.** The user's work is what is assigned to them; agents assign what they open ([Whose work](#whose-work)).
 - **State is a label:** `now` (in progress, for as long as the work takes), `blocked`, or none. Closing an issue clears its state and Waiting line on its own. A shipped fix that needs proof closes anyway, with the `verify` label and a `**Verify:** … · **On:** date` line; the brief measures it on that date.
 - **The gate is a label too:** `gate:auto` (an unattended run starts it) or `gate:manual` (the user starts it), as defined in the [README](README.md#the-workflow-it-is-built-for). Agents set it when they open an issue, and change it with a comment that starts `gate:`. An issue that is `now` needs none; whoever takes `now` off sets it. Nobody will start an open issue that has neither: it came from outside the agents' flow (a teammate, the GitHub UI), and the brief lists it until it has a gate. Two gates on one issue are a label problem too. Nobody changes the gate of an issue that is `now`.
 - **Agents finish what they start:** they take the next step themselves when they can, and otherwise say what an issue needs to close and from whom.
