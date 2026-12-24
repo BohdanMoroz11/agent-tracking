@@ -48,7 +48,7 @@ The brief, the standup digest, the unattended runs and the Jira mirror all run f
 In every repo the user's work is **the issues assigned to them and the pull requests they opened**. The brief, the standup digest and the unattended runs read that and nothing else, which is what lets the same setup run in a repo the user owns alone and in one they share with a team.
 
 - **Who the user is** is the account of the GitHub token the scripts run with (`GET /user`), the same one the agents open issues with. Nothing names it in the settings file; `node dispatch/dispatch.mjs` prints it with the settings.
-- **Agents assign every issue they open** (`gh issue create --assignee @me`), and one that has nobody when they start on it. That is a rule of the block in `AGENTS.md`.
+- **Agents assign every issue they open** (`gh issue create --assignee @me`), and one that has nobody when they start on it. They assign every pull request they open too (`gh pr create --assignee @me`), so it is in the user's "Assigned to me" list on GitHub. That is a rule of the block in `AGENTS.md`.
 - **An issue with no assignee is nobody's.** One the user or their agents opened is a slip: the brief lists it among its facts until it is assigned, and no unattended run takes it (the queue printout names the ones that would otherwise start). One somebody else opened goes into the brief's last lines.
 - **Besides yours.** The brief ends with two or three lines on what other people did in the repo since the last one: what they merged, opened or are in the middle of, and issues that nobody has. The standup digest leaves it out: it is what the user says about their own work.
 

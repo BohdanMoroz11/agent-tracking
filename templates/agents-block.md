@@ -45,7 +45,7 @@ Before opening one, search the open and closed issues (`gh issue list --search`)
 
 **While working:** set `now` on the issue you start, replacing any other state. New facts that change an issue go in a comment on it.
 
-**A pull request** says in its first line where it leaves the issue, before anything else: `Fixes #N: completes the issue.` or `Refs #N: covers <what>; left: <what, and whose it is>`. Nobody should have to read to the end to learn that something is left. Leaving the issue open is fine when it says so there.
+**A pull request** says in its first line where it leaves the issue, before anything else: `Fixes #N: completes the issue.` or `Refs #N: covers <what>; left: <what, and whose it is>`. Nobody should have to read to the end to learn that something is left. Leaving the issue open is fine when it says so there. Assign every pull request you open to the user, as you do an issue (`gh pr create --assignee @me`).
 
 It is ready for review only when it can be merged as it is: it merges into the default branch without conflicts, and its checks have run and passed. Merge the default branch into yours first if it moved, then wait for the checks and fix what fails. On GitHub the checks do not start while the pull request conflicts, so "no checks reported" means look for a conflict, not that it passed. A pull request that is not there yet is a draft, and its first line says what it waits for.
 
