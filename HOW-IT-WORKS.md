@@ -201,6 +201,7 @@ Worktrees are removed once their issue is closed. Until then the worktree is als
 3. **The usual causes:**
    - **`command not found` or `spawnSync claude ENOENT`:** something is not on the unit's `PATH`. Re-run `scheduler/install.sh` after node or claude moved.
    - **`claude failed`:** run the same thing by hand in the repo's checkout (`node brief/brief.mjs --repo name --force`); a logged-out claude or an exhausted plan shows there.
+   - **`Telegram sendMessage: fetch failed`:** Telegram could not be reached for about a minute (five tries); the reason is in the brackets. Nothing was saved, so starting the service again sends it: `systemctl --user start agent-tracking-brief.service` (or `-standup`).
    - **`Telegram sendMessage → 403`:** `TELEGRAM_CHAT_ID` is wrong. The bot's own id, which is the number before the `:` in its token, is not a chat id.
    - **Nothing for one project:** it was quiet (the journal says `skipped`), or it isn't in the settings file.
    - **A brief that says nothing is yours, or runs that never start:** the issues are assigned to nobody ([Whose work](#whose-work)). `node dispatch/dispatch.mjs` prints the account it takes work for and the issues it leaves out.

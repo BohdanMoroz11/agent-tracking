@@ -418,25 +418,44 @@ function runAgent(cfg, prompt, model) {
   return { sessionId, text: out.result.trim(), cost: out.total_cost_usd, turns: out.num_turns };
 }
 
-export async function sendTelegram(html) {
-  try { await postTelegram(html, true); }
+export async function sendTelegram(html, { env = telegramEnv(), wait = sleep } = {}) {
+  try { await postTelegram(html, true, env, wait); }
   catch (e) {
     // A formatting slip must not cost the brief: send the same text without formatting.
     if (!/can't parse entities/.test(e.message)) throw e;
     console.error(`${e.message}; sent as plain text`);
-    await postTelegram(plain(html), false);
+    await postTelegram(plain(html), false, env, wait);
   }
 }
 
-async function postTelegram(text, html) {
-  const env = Object.fromEntries(readFileSync(join(HOME, '.config/agent-tracking/telegram.env'), 'utf8')
-    .split('\n').map(l => l.match(/^\s*([A-Z_]+)=(.*)$/)).filter(Boolean).map(m => [m[1], m[2].trim()]));
-  const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, ...(html && { parse_mode: 'HTML' }), link_preview_options: { is_disabled: true } }),
-  });
-  if (!res.ok) throw new Error(`Telegram sendMessage → ${res.status}: ${(await res.text()).slice(0, 300)}`);
+const telegramEnv = () => Object.fromEntries(readFileSync(join(HOME, '.config/agent-tracking/telegram.env'), 'utf8')
+  .split('\n').map(l => l.match(/^\s*([A-Z_]+)=(.*)$/)).filter(Boolean).map(m => [m[1], m[2].trim()]));
+
+// Retried for about a minute, like the GitHub reads: by now the sessions have run, and
+// one dropped connection must not cost the message. If Telegram took a message and only
+// its answer was lost, the message arrives twice, which is better than not at all.
+async function postTelegram(text, html, env, wait, tries = 5) {
+  for (let attempt = 1; ; attempt++) {
+    let error;
+    let again = true;
+    try {
+      const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, ...(html && { parse_mode: 'HTML' }), link_preview_options: { is_disabled: true } }),
+      });
+      if (res.ok) return;
+      again = res.status >= 500 || res.status === 429;
+      error = new Error(`Telegram sendMessage → ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    } catch (e) {
+      // fetch only says "fetch failed"; what went wrong is in its cause.
+      const why = e.cause?.code || e.cause?.message;
+      error = new Error(`Telegram sendMessage: ${e.message}${why ? ` (${why})` : ''}`);
+    }
+    if (!again || attempt >= tries) throw error;
+    console.error(`${error.message}; trying again`);
+    await wait(2000 * attempt ** 2);
+  }
 }
 
 // What the prompt says the brief is about, and, for a project of several repos, how

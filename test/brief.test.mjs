@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isMine, material, projectMaterial, runLine, runLines, shouldBrief, split, subject, toMessages, toTelegram } from '../brief/brief.mjs';
+import { isMine, material, projectMaterial, runLine, runLines, sendTelegram, shouldBrief, split, subject, toMessages, toTelegram } from '../brief/brief.mjs';
 
 const TZ = 'Europe/Kyiv';
 const at = s => new Date(`${s}T06:00:00Z`);
@@ -161,4 +161,45 @@ test('telegram: in a project of several repos an issue links to the repo it name
   assert.match(html, /<code>web-front#9<\/code>; step-up#2\n/);
   // The tab is in the workspace of the first repo.
   assert.match(html, /Go on in Orca: api › Brief 2026-12-22$/);
+});
+
+// Answers each request to Telegram with the next of `answers` (an error is thrown, as
+// fetch does when the connection fails), and returns what was sent and the waits.
+async function telegram(t, answers) {
+  const sent = [];
+  const waits = [];
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    sent.push(JSON.parse(body));
+    const a = answers[sent.length - 1] ?? answers.at(-1);
+    if (a instanceof Error) throw a;
+    return new Response(a.body ?? '{}', { status: a.status });
+  });
+  const error = await sendTelegram('<b>hi</b>', { env: { TELEGRAM_BOT_TOKEN: 'secret', TELEGRAM_CHAT_ID: '1' }, wait: async ms => { waits.push(ms); } }).then(() => null, e => e);
+  return { sent, waits, error };
+}
+const dropped = () => new TypeError('fetch failed', { cause: Object.assign(new Error(''), { code: 'ETIMEDOUT' }) });
+
+// 2026-12-24: one failed connection to Telegram lost a standup digest already written.
+test('a message Telegram did not take is sent again', async t => {
+  const r = await telegram(t, [dropped(), { status: 502 }, { status: 429 }, { status: 200 }]);
+  assert.equal(r.error, null);
+  assert.equal(r.sent.length, 4);
+  assert.deepEqual(r.waits, [2000, 8000, 18000]);
+});
+
+test('when Telegram stays out of reach, the error says why and not the token', async t => {
+  const r = await telegram(t, [dropped()]);
+  assert.equal(r.sent.length, 5);
+  assert.equal(r.error.message, 'Telegram sendMessage: fetch failed (ETIMEDOUT)');
+});
+
+test('a message Telegram refuses is not sent again, except as plain text after a formatting slip', async t => {
+  const refused = await telegram(t, [{ status: 403, body: 'Forbidden' }]);
+  assert.equal(refused.sent.length, 1);
+  assert.match(refused.error.message, /403: Forbidden/);
+  t.mock.restoreAll();
+  const slip = await telegram(t, [{ status: 400, body: "can't parse entities" }, { status: 200 }]);
+  assert.equal(slip.error, null);
+  assert.deepEqual(slip.sent.map(s => [s.text, s.parse_mode]), [['<b>hi</b>', 'HTML'], ['hi', undefined]]);
 });
